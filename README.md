@@ -5,10 +5,10 @@
 
 ## 다운로드
 
-[최신 릴리스](https://github.com/deewhy4231/BlueArchiveReader-Typecast/releases/latest)에서
+[최신 릴리스](https://github.com/jdh52173774-cmyk/BlueArchiveReader-Typecast/releases/latest)에서
 **BlueArchiveReader-Typecast-v1.0.0-Windows-x64.zip**을 받으세요.
 `Source code (zip)`은 실행 파일이 아닙니다.
-기존 오프라인 무료 버전: https://github.com/deewhy4231/BlueArchiveReader
+기존 오프라인 무료 버전: https://github.com/jdh52173774-cmyk/BlueArchiveReader
 
 ## 실행
 
