@@ -10,13 +10,14 @@ import requests
 
 from app import ReaderApp
 from core import PageGate
+from speaker_voices import DEFAULT_VOICE_ID
 from typecast_speech import (
     API_HOST, MODEL, APIError, BoundedSession, Cancelled, SpeechRequest, SpeechService,
-    UserError, safe_error, select_female_voice,
+    UserError, safe_error,
 )
 
 
-def voice(ident="tc_test_female", gender="female", age="young_adult", model=MODEL):
+def voice(ident=DEFAULT_VOICE_ID, gender="female", age="young_adult", model=MODEL):
     return {
         "voice_id": ident, "gender": gender, "age": age, "voice_type": "original",
         "voice_name": {"eng": "Test voice", "kor": "테스트"},
@@ -55,35 +56,42 @@ class TypecastTests(unittest.TestCase):
 
     def session(self):
         session = Mock()
-        session.get.return_value = response(json_data=[voice()])
+        session.get.side_effect = lambda url, **kwargs: response(
+            json_data=voice(url.rsplit("/", 1)[-1]))
         session.post.return_value = response(content=wav_audio())
         transport = patch("typecast_speech.BoundedSession")
         transport.start().return_value.__enter__.return_value = session
         self.addCleanup(transport.stop)
         return session
 
-    def test_female_and_model_verified_not_just_filter(self):
-        voices = [voice("tc_male", gender="male"),
-                  voice("tc_old", model="ssfm-v21"),
-                  voice("tc_elder", age="elder"), voice()]
-        chosen = select_female_voice(voices)
-        self.assertEqual(chosen["voice_id"], "tc_test_female")
-
-    def test_no_supported_female_fails_without_guessing(self):
+    def test_incompatible_voice_stops_without_paid_request(self):
+        service, _ = self.service()
+        session = self.session()
+        session.get.side_effect = None
+        session.get.return_value = response(json_data=voice(model="ssfm-v21"))
         with self.assertRaises(UserError):
-            select_female_voice([voice(gender="male")])
+            service._audio(SpeechRequest(0, "대사", "dummy-key"))
+        session.post.assert_not_called()
+
+    def test_wrong_voice_identity_stops_without_paid_request(self):
+        service, _ = self.service()
+        session = self.session()
+        session.get.side_effect = None
+        session.get.return_value = response(json_data=voice("tc_wrong_identity"))
+        with self.assertRaises(UserError):
+            service._audio(SpeechRequest(0, "대사", "dummy-key"))
+        session.post.assert_not_called()
 
     def test_smart_payload_language_context_and_default_pitch(self):
         service, _ = self.service()
         session = self.session()
         req = SpeechRequest(0, "선생님, 반가워요!", "dummy-key", True, "여기 있었군요.")
         self.assertEqual(service._audio(req), wav_audio())
-        kwargs = session.get.call_args.kwargs
-        self.assertEqual(kwargs["params"], {"model": MODEL, "gender": "female"})
+        self.assertEqual(session.get.call_args.args[0], API_HOST + "/v3/voices/" + DEFAULT_VOICE_ID)
         args, kwargs = session.post.call_args
         self.assertEqual(args[0], API_HOST + "/v1/text-to-speech")
         body = kwargs["json"]
-        self.assertEqual(body["voice_id"], "tc_test_female")
+        self.assertEqual(body["voice_id"], DEFAULT_VOICE_ID)
         self.assertEqual(body["language"], "kor")
         self.assertEqual(body["prompt"], {"emotion_type": "smart", "previous_text": "여기 있었군요."})
         self.assertEqual(body["output"]["audio_pitch"], 0)
@@ -97,6 +105,48 @@ class TypecastTests(unittest.TestCase):
         session = self.session()
         service._audio(SpeechRequest(0, "대사", "dummy-key", False))
         self.assertEqual(session.post.call_args.kwargs["json"]["prompt"]["emotion_preset"], "normal")
+
+    def test_same_body_switches_to_each_requested_voice(self):
+        service, _ = self.service()
+        session = self.session()
+        service._audio(SpeechRequest(0, "선생님, 반가워요.", "dummy-key", speaker="아리스"))
+        first = session.post.call_args.kwargs["json"]
+        service._audio(SpeechRequest(0, "선생님, 반가워요.", "dummy-key", speaker="아로나"))
+        second = session.post.call_args.kwargs["json"]
+        self.assertEqual(first["voice_id"], "tc_65a8c82a7e7bded32947497e")
+        self.assertEqual(second["voice_id"], "tc_6ae2b38a6c6f117dcc049386")
+        self.assertEqual(first["text"], second["text"])
+        self.assertNotIn("speaker", first)
+        self.assertEqual(session.post.call_count, 2)
+        self.assertEqual(session.get.call_count, 2)
+
+    def test_male_assignment_is_not_replaced_with_female(self):
+        service, _ = self.service()
+        session = self.session()
+        male_id = "tc_67e38d8c771b5511659c4534"
+        session.get.side_effect = lambda url, **kwargs: response(json_data=voice(male_id, gender="male"))
+        service._audio(SpeechRequest(0, "대사", "dummy-key", speaker="시바"))
+        self.assertEqual(session.post.call_args.kwargs["json"]["voice_id"], male_id)
+        self.assertEqual(session.get.call_args.args[0], API_HOST + "/v3/voices/" + male_id)
+
+    def test_voice_permission_error_does_not_charge_or_change_assignment(self):
+        service, _ = self.service()
+        session = self.session()
+        session.get.side_effect = None
+        session.get.return_value = response(status=403)
+        with self.assertRaises(APIError):
+            service._audio(SpeechRequest(0, "대사", "dummy-key", speaker="아리스"))
+        session.post.assert_not_called()
+
+    def test_compose_applies_character_specific_speed_to_all_spoken_segments(self):
+        service, _ = self.service()
+        session = self.session()
+        service._audio(SpeechRequest(0, "저... 죄송해요.", "dummy-key", speaker="하루카"))
+        segments = session.post.call_args.kwargs["json"]["segments"]
+        for segment in segments:
+            if segment["type"] == "tts":
+                self.assertEqual(segment["voice_id"], "tc_5c3c52caea9791000747155c")
+                self.assertEqual(segment["output"]["audio_tempo"], round(1.15 / 1.2, 6))
 
     def test_pauses_are_one_compose_post(self):
         service, _ = self.service()
@@ -235,7 +285,7 @@ class TypecastTests(unittest.TestCase):
         with patch("app.send_game_space", return_value=True) as send:
             app.read("새 대사", worker, 0)
             app.speech.say.assert_called_once_with(
-                "새 대사", key="dummy-key", emotion=True, previous_text="이전 대사")
+                "새 대사", key="dummy-key", emotion=True, previous_text="이전 대사", speaker="")
             app.speech_finished(7)
             app.speech_finished(7)
             send.assert_called_once_with(123)

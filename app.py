@@ -20,7 +20,7 @@ from worker import OCRWorker
 from ocr_setup import install_ocr, probe_ocr
 from capture import send_game_space
 
-VERSION = "1.0.0-typecast"
+VERSION = "1.1.0-typecast"
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "BlueArchiveReader"
 
 
@@ -72,7 +72,7 @@ class ReaderApp:
         self.emotion = tk.BooleanVar(value=True)
         self.key = tk.StringVar()
         self.previous_dialogue = ""
-        self.voice_label = tk.StringVar(value="여성 음성 자동 선택 · SSFM 3.1 · 속도 1.15배")
+        self.voice_label = tk.StringVar(value="화자 이름 자동 인식 · 지정 보이스 · SSFM 3.1")
         self.usage = tk.StringVar(value="이번 실행 API 합성 접수: 0자")
         self.auto_next_active = False
         self.pending_advance = None
@@ -185,7 +185,7 @@ class ReaderApp:
         self.speech.stop()
         self.status.set(reason)
 
-    def read(self, text, worker=None, epoch=None):
+    def read(self, text, worker=None, epoch=None, speaker=""):
         self.pending_advance = None
         text = normalize_dialogue(text)
         if not text:
@@ -193,7 +193,8 @@ class ReaderApp:
         try:
             generation = self.speech.say(
                 text, key=self.key.get(), emotion=self.emotion.get(),
-                previous_text=self.previous_dialogue if worker is not None else "")
+                previous_text=self.previous_dialogue if worker is not None else "",
+                speaker=speaker)
             if worker is not None:
                 self.previous_dialogue = text
             if self.auto_next_active and worker is not None:
@@ -241,13 +242,15 @@ class ReaderApp:
             except queue.Empty:
                 break
             if event == "ocr":
-                worker, epoch, text = value
+                worker, epoch, speaker, text = value
                 if self.worker is worker and not worker.stop_event.is_set() and worker.gate.accepts(epoch, time.monotonic()):
-                    self.last_text.set(text[:200] if text else "대사 글자가 나타나기를 기다리는 중…")
+                    self.last_text.set(f"[{speaker or '이름 미인식'}] {text[:180]}"
+                                       if text else "대사 글자가 나타나기를 기다리는 중…")
             elif event == "stable":
-                worker, epoch, text = value
+                worker, epoch, speaker, text = value
                 if self.worker is worker and not worker.stop_event.is_set():
-                    worker.gate.dispatch(epoch, time.monotonic(), lambda: self.read(text, worker, epoch))
+                    worker.gate.dispatch(epoch, time.monotonic(),
+                                         lambda: self.read(text, worker, epoch, speaker))
             elif event == "page_changed":
                 worker, epoch, reason = value
                 if self.worker is worker:
@@ -278,7 +281,7 @@ class ReaderApp:
             elif event == "speech":
                 self.status.set(value)
             elif event == "voice":
-                self.voice_label.set(f"{value} · 여성 · SSFM 3.1 · 속도 1.15배")
+                self.voice_label.set(f"{value['speaker'] or '기본'} → {value['name']} · 속도 {value['tempo']:.3f}배")
             elif event == "usage":
                 self.usage.set(f"이번 실행 API 합성 접수: {value:,}자 · 실제 잔여량·과금은 계정에서 확인")
             elif event == "speech_finished":
@@ -346,11 +349,16 @@ def self_test(report):
         engine = WindowsOCR()
         blank = asyncio.run(engine.recognize(Image.new("RGB", (200, 60), "white")))
         from typecast_speech import SpeechRequest, tts_payload
+        from speaker_voices import VOICE_RULES, DEFAULT_VOICE_ID, voice_for
         request = tts_payload(SpeechRequest(0, "확인", "unused-test-key"), "tc_dependency_test")
         result.update(ok=True, korean_ocr=True, blank_result=blank,
                       model=MODEL, smart=request["prompt"]["emotion_type"],
                       auto_next_supported=True, auto_next_default=False,
                       emotion_supported=True, emotion_default=True, network_called=False,
+                      speaker_routing=True, mapped_names=len(VOICE_RULES),
+                      default_voice_id=DEFAULT_VOICE_ID,
+                      voice_checks={name: voice_for(name).voice_id
+                                    for name in ("아로나", "유우카", "아스나", "총학생회장")},
                       audio_import=pygame.version.ver)
     except Exception as exc:
         result["error"] = str(exc)

@@ -11,7 +11,17 @@ import win32gui
 from capture import AdvanceInput, find_game, grab_game
 from core import PageGate, StableDialogue, normalize_dialogue, pause_only
 from ocr import WindowsOCR
-from vision import detect_dialogue_region, is_ellipsis_mask, mask_loss, text_mask
+from vision import detect_dialogue_region, detect_speaker_region, is_ellipsis_mask, mask_loss, text_mask
+from speaker_voices import canonical_speaker, known_speaker
+
+
+async def recognize_speaker(engine, crop):
+    enhanced = canonical_speaker(await engine.recognize(crop, enhance=True))
+    if known_speaker(enhanced):
+        return enhanced
+    raw = canonical_speaker(await engine.recognize(crop, enhance=False))
+    # Prefer a known exact name, never a substring or a similar-looking name.
+    return raw if known_speaker(raw) else enhanced or raw
 
 
 class OCRWorker:
@@ -121,8 +131,17 @@ class OCRWorker:
                 previous_region = region
                 crop = frame.crop((region.left, region.top, region.left + region.width, region.top + region.height))
                 mask = text_mask(crop)
+                name_region = detect_speaker_region(frame, region)
+                name_crop = (frame.crop((name_region.left, name_region.top,
+                                        name_region.left + name_region.width,
+                                        name_region.top + name_region.height))
+                             if name_region is not None else None)
+                name_mask = text_mask(name_crop) if name_crop is not None else None
                 if anchor is not None:
-                    loss_frames = loss_frames + 1 if mask_loss(anchor, mask) > .28 else 0
+                    changed = mask_loss(anchor[0], mask) > .28
+                    if anchor[1] is not None and name_mask is not None:
+                        changed = changed or mask_loss(anchor[1], name_mask) > .28
+                    loss_frames = loss_frames + 1 if changed else 0
                     if loss_frames >= 2:
                         self.advance("새 대사 감지")
                         continue
@@ -137,15 +156,17 @@ class OCRWorker:
                             engine.recognize(crop, enhance=False)))
                 if pause_only(text):
                     text = "..."  # Stabilize dots/ellipsis/bullet OCR variants.
+                speaker = (loop.run_until_complete(recognize_speaker(engine, name_crop))
+                           if name_crop is not None else "")
                 if self.stop_event.is_set():
                     break
                 if not self.gate.accepts(epoch, time.monotonic()):
                     continue
-                self.events.put(("ocr", (self, epoch, text)))
-                ready = tracker.observe("", text, time.monotonic())
+                self.events.put(("ocr", (self, epoch, speaker, text)))
+                ready = tracker.observe(speaker, text, time.monotonic())
                 if ready:
-                    anchor = mask.copy()
-                    self.events.put(("stable", (self, epoch, ready[1])))
+                    anchor = (mask.copy(), name_mask.copy() if name_mask is not None else None)
+                    self.events.put(("stable", (self, epoch, ready[0], ready[1])))
                 status("대사 자동 감시 중 · F8 중지 / F9 현재 음성 중단")
                 self.stop_event.wait(max(0, .12 - (time.monotonic() - started)))
         except Exception as exc:

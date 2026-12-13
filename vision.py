@@ -31,6 +31,18 @@ def detect_dialogue_region(image: Image.Image) -> Region | None:
     return Region(left, top, right - left, bottom - top)
 
 
+def detect_speaker_region(image, dialogue_region):
+    """White speaker label above the same detected story separator."""
+    width, height = image.size
+    left = dialogue_region.left
+    top = max(0, dialogue_region.top - round(height * .087))
+    bottom = max(0, dialogue_region.top - round(height * .019))
+    right = min(width, round(width * .40))
+    if right - left < 8 or bottom - top < 8:
+        return None
+    return Region(left, top, right - left, bottom - top)
+
+
 def text_mask(image: Image.Image) -> Image.Image:
     """Only near-white game lettering, suppressing blue affiliation/background."""
     red, green, blue = image.convert("RGB").split()

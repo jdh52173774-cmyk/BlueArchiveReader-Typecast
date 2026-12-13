@@ -1,11 +1,10 @@
-"""Official Typecast REST API + Korean female voice + Smart Emotion."""
+"""Official Typecast REST API + user-supplied speaker voices + Smart Emotion."""
 from collections import OrderedDict
 from dataclasses import dataclass, field
 import hashlib
 import io
 import os
 import queue
-import re
 import threading
 import time
 
@@ -13,6 +12,7 @@ import requests
 
 from core import pause_only
 from emotion import PAUSES
+from speaker_voices import voice_for
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 API_HOST = "https://api.typecast.ai"
@@ -36,7 +36,7 @@ class APIError(Exception):
 
 
 class BoundedSession(requests.Session):
-    """SDK transport with bounded waits/body, no redirects or automatic retries."""
+    """Bounded REST transport, no redirects or automatic retries."""
     def __init__(self, cancelled):
         super().__init__()
         self.cancelled = cancelled
@@ -65,22 +65,6 @@ class BoundedSession(requests.Session):
             return response
         finally:
             response.close()
-
-
-def select_female_voice(voices):
-    candidates = [
-        v for v in voices if isinstance(v, dict) and v.get("gender") == "female"
-        and any(isinstance(m, dict) and m.get("version") == MODEL for m in v.get("models", []))
-        and re.fullmatch(r"tc_[A-Za-z0-9_-]+", v.get("voice_id", ""))
-    ]
-    if not candidates:
-        raise UserError("SSFM 3.1을 지원하는 여성 음성을 찾지 못했습니다. 타입캐스트 API 계정의 보이스 권한을 확인하세요.")
-    age_order = {"young_adult": 0, "teenager": 1, "middle_age": 2, "child": 3, "elder": 4}
-    return min(candidates, key=lambda v: (
-        age_order.get(v.get("age"), 5),
-        v.get("voice_name", {}).get("kor") or v.get("voice_name", {}).get("eng") or "",
-        v["voice_id"],
-    ))
 
 
 def safe_error(exc):
@@ -114,6 +98,7 @@ class SpeechRequest:
     key: str = field(repr=False)
     smart: bool = True
     previous_text: str = ""
+    speaker: str = ""
 
 
 def tts_payload(req, voice_id, text=None):
@@ -124,7 +109,8 @@ def tts_payload(req, voice_id, text=None):
     return {
         "voice_id": voice_id, "text": req.text if text is None else text,
         "model": MODEL, "language": "kor", "prompt": prompt,
-        "output": {"audio_format": "wav", "audio_pitch": 0, "audio_tempo": TEMPO},
+        "output": {"audio_format": "wav", "audio_pitch": 0,
+                   "audio_tempo": voice_for(req.speaker).tempo(TEMPO)},
     }
 
 
@@ -161,7 +147,7 @@ class SpeechService:
         self.lock = threading.Lock()
         self.generation = 0
         self.closed = threading.Event()
-        self.voice_cache = {}
+        self.voice_cache = OrderedDict()
         self.audio_cache = OrderedDict()
         self.request_times = []
         self.requested_chars = 0
@@ -177,7 +163,7 @@ class SpeechService:
             except queue.Empty:
                 break
 
-    def say(self, text, *, key, emotion=True, previous_text=""):
+    def say(self, text, *, key, emotion=True, previous_text="", speaker=""):
         key = key.strip()
         if not key or any(c.isspace() or ord(c) < 32 for c in key):
             raise ValueError("타입캐스트 API 키를 입력하세요. 키 중간에 공백이나 줄바꿈이 있으면 안 됩니다.")
@@ -186,7 +172,8 @@ class SpeechService:
         self.stop()
         with self.lock:
             generation = self.generation
-        self.pending.put(SpeechRequest(generation, text, key, bool(emotion), previous_text[-2000:]))
+        self.pending.put(SpeechRequest(generation, text, key, bool(emotion),
+                                       previous_text[-2000:], speaker))
         return generation
 
     def is_current(self, generation):
@@ -212,22 +199,29 @@ class SpeechService:
         if cancelled():
             raise Cancelled()
         fingerprint = hashlib.sha256(req.key.encode()).hexdigest()
+        rule = voice_for(req.speaker)
+        voice_id, tempo = rule.voice_id, rule.tempo(TEMPO)
+        voice_key = (fingerprint, voice_id)
         with BoundedSession(cancelled) as session:
             session.headers.update({"X-API-KEY": req.key, "Content-Type": "application/json"})
-            if fingerprint not in self.voice_cache:
-                voices = checked(session.get(
-                    API_HOST + "/v3/voices",
-                    params={"model": MODEL, "gender": "female"})).json()
-                if not isinstance(voices, list):
-                    raise UserError("타입캐스트 음성 목록 형식을 확인할 수 없습니다.")
-                voice = select_female_voice(voices)
-                name = voice.get("voice_name", {}).get("kor") or voice.get("voice_name", {}).get("eng") or voice["voice_id"]
-                self.voice_cache = {fingerprint: (voice["voice_id"], name)}
-            voice_id, name = self.voice_cache[fingerprint]
+            if voice_key not in self.voice_cache:
+                voice = checked(session.get(API_HOST + "/v3/voices/" + voice_id)).json()
+                if (not isinstance(voice, dict) or voice.get("voice_id") != voice_id
+                        or not any(isinstance(m, dict) and m.get("version") == MODEL
+                                   for m in voice.get("models", []))):
+                    raise UserError(f"지정 음성 {voice_id}의 SSFM 3.1 지원을 확인하지 못했습니다. 음성 설정을 확인하세요.")
+                names = voice.get("voice_name") or {}
+                name = (names.get("kor") or names.get("eng") or voice_id
+                        if isinstance(names, dict) else str(names))
+                self.voice_cache[voice_key] = name
+                while len(self.voice_cache) > 32:
+                    self.voice_cache.popitem(last=False)
+            name = self.voice_cache[voice_key]
             if cancelled():
                 raise Cancelled()
-            self.events.put(("voice", name))
-            cache_key = (fingerprint, voice_id, req.smart, req.text, req.previous_text)
+            self.events.put(("voice", {"name": name, "speaker": req.speaker,
+                                       "voice_id": voice_id, "tempo": tempo}))
+            cache_key = (fingerprint, voice_id, tempo, req.smart, req.text, req.previous_text)
             if cache_key in self.audio_cache:
                 self.audio_cache.move_to_end(cache_key)
                 return self.audio_cache[cache_key]
@@ -273,7 +267,7 @@ class SpeechService:
                         with io.BytesIO(audio) as data:
                             pygame.mixer.music.load(data, "wav")
                             pygame.mixer.music.play()
-                            self.events.put(("speech", "타입캐스트 여성 음성 재생 중"))
+                            self.events.put(("speech", "타입캐스트 화자별 음성 재생 중"))
                             while pygame.mixer.music.get_busy():
                                 if not self.is_current(req.generation):
                                     pygame.mixer.music.stop()
