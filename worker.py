@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import queue
 import threading
 import time
@@ -12,7 +13,11 @@ from capture import AdvanceInput, find_game, grab_game
 from core import PageGate, StableDialogue, normalize_dialogue, pause_only
 from ocr import WindowsOCR
 from vision import detect_dialogue_region, detect_speaker_region, is_ellipsis_mask, mask_loss, text_mask
-from speaker_voices import canonical_speaker, known_speaker
+from speaker_voices import PageSpeaker, canonical_speaker, known_speaker
+from error_log import record_error
+
+NAME_RETRY_INTERVAL = .3
+NAME_RETRY_TIMEOUT = 2.0
 
 
 async def recognize_speaker(engine, crop):
@@ -21,7 +26,13 @@ async def recognize_speaker(engine, crop):
         return enhanced
     raw = canonical_speaker(await engine.recognize(crop, enhance=False))
     # Prefer a known exact name, never a substring or a similar-looking name.
-    return raw if known_speaker(raw) else enhanced or raw
+    if known_speaker(raw):
+        return raw
+    if getattr(engine, "enable_stroke_fallback", False) is True:
+        preserved = canonical_speaker(await engine.recognize(crop, enhance="strokes"))
+        if known_speaker(preserved):
+            return preserved
+    return enhanced or raw
 
 
 class OCRWorker:
@@ -56,6 +67,8 @@ class OCRWorker:
         previous_size, previous_region = None, None
         has_dialogue = False
         tracker = StableDialogue(stable_seconds=.3, blank_seconds=.5, allow_pause_only=True)
+        page_speaker = PageSpeaker()
+        name_retry_since, fallback_name = None, None
 
         def status(text):
             nonlocal last_status
@@ -66,7 +79,12 @@ class OCRWorker:
         try:
             init_apartment(MTA)
             initialized = True
-            engine = WindowsOCR()
+            if os.environ.get("BA_OCR_ENGINE") == "paddle":
+                from paddle_ocr import KoreanPaddleOCR
+                status("PaddleOCR 한국어 모델 준비 중 · 첫 실행은 다운로드가 필요합니다.")
+                engine = KoreanPaddleOCR()
+            else:
+                engine = WindowsOCR()
             while not self.stop_event.is_set():
                 started = time.monotonic()
                 try:
@@ -98,6 +116,8 @@ class OCRWorker:
                     continue
                 epoch, ready_at = self.gate.snapshot()
                 if epoch != seen_epoch:
+                    engine.reset_page(epoch)
+                    name_retry_since, fallback_name = None, None
                     anchor, loss_frames = None, 0
                     tracker.candidate, tracker.samples = None, 0
                     seen_epoch = epoch
@@ -145,31 +165,59 @@ class OCRWorker:
                     if loss_frames >= 2:
                         self.advance("새 대사 감지")
                         continue
-                text = normalize_dialogue(loop.run_until_complete(engine.recognize(crop, enhance=True)))
-                if not text:
-                    if is_ellipsis_mask(mask):
-                        text = "..."
-                    else:
-                        # White-letter cleanup can occasionally erase recognition
-                        # of short dialogue; retry the same story crop unprocessed.
-                        text = normalize_dialogue(loop.run_until_complete(
-                            engine.recognize(crop, enhance=False)))
+                reading = loop.run_until_complete(engine.recognize_dialogue(crop))
+                text = normalize_dialogue(reading.text)
+                complete = reading.complete
+                if not text and is_ellipsis_mask(mask):
+                    text, complete = "...", True
                 if pause_only(text):
                     text = "..."  # Stabilize dots/ellipsis/bullet OCR variants.
-                speaker = (loop.run_until_complete(recognize_speaker(engine, name_crop))
-                           if name_crop is not None else "")
+                speaker = (fallback_name if fallback_name is not None
+                           else page_speaker.resolve(epoch, ""))
+                if fallback_name is None and not known_speaker(speaker):
+                    speaker = (loop.run_until_complete(recognize_speaker(engine, name_crop))
+                               if name_crop is not None else "")
                 if self.stop_event.is_set():
                     break
                 if not self.gate.accepts(epoch, time.monotonic()):
                     continue
+                speaker = page_speaker.resolve(epoch, speaker)
+                if known_speaker(speaker):
+                    # Freeze a recognized registered name immediately, even
+                    # while the dialogue itself is still being verified.
+                    page_speaker.confirm(epoch, speaker)
                 self.events.put(("ocr", (self, epoch, speaker, text)))
+                if not known_speaker(speaker) and fallback_name is None:
+                    now = time.monotonic()
+                    if name_retry_since is None:
+                        name_retry_since = now
+                    if now - name_retry_since < NAME_RETRY_TIMEOUT:
+                        tracker.candidate, tracker.samples = None, 0
+                        status(f"이름 재인식 중 · {speaker or '이름 미인식'} · 0.3초 간격, 2초 후 기본 음성")
+                        self.stop_event.wait(NAME_RETRY_INTERVAL)
+                        continue
+                    # Keep the unknown label (or empty name): voice_for() maps
+                    # it to the default voice, never another student's voice.
+                    fallback_name = speaker
+                    status("이름 확인 시간 초과 · 이번 페이지는 기본 음성 사용")
+                if not complete:
+                    tracker.candidate, tracker.samples = None, 0
+                    status(reading.reason or
+                           "대사 끝 글자 재확인 중 · 불완전한 인식으로 자동 넘기지 않습니다.")
+                    self.stop_event.wait(.15)
+                    continue
                 ready = tracker.observe(speaker, text, time.monotonic())
-                if ready:
+                # A confirmed page is submitted only once. OCR punctuation/word
+                # jitter must not replace (and cancel) its in-flight narration.
+                # A real page advance clears anchor through the epoch check.
+                if ready and anchor is None:
+                    page_speaker.confirm(epoch, ready[0])
                     anchor = (mask.copy(), name_mask.copy() if name_mask is not None else None)
                     self.events.put(("stable", (self, epoch, ready[0], ready[1])))
                 status("대사 자동 감시 중 · F8 중지 / F9 현재 음성 중단")
                 self.stop_event.wait(max(0, .12 - (time.monotonic() - started)))
         except Exception as exc:
+            record_error("ocr", exc)
             self.events.put(("ocr_error", (self, str(exc))))
         finally:
             if observer:

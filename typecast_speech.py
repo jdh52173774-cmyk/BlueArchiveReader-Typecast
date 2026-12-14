@@ -3,6 +3,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 import hashlib
 import io
+import math
 import os
 import queue
 import threading
@@ -10,9 +11,10 @@ import time
 
 import requests
 
-from core import pause_only
+from core import pause_only, readable, speech_text
 from emotion import PAUSES
 from speaker_voices import voice_for
+from error_log import record_error
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 API_HOST = "https://api.typecast.ai"
@@ -99,17 +101,18 @@ class SpeechRequest:
     smart: bool = True
     previous_text: str = ""
     speaker: str = ""
+    playback_gain: float = 1.0
 
 
 def tts_payload(req, voice_id, text=None):
     prompt = {"emotion_type": "smart"} if req.smart else {
         "emotion_type": "preset", "emotion_preset": "normal"}
     if req.smart and req.previous_text:
-        prompt["previous_text"] = req.previous_text
+        prompt["previous_text"] = speech_text(req.previous_text)
     return {
-        "voice_id": voice_id, "text": req.text if text is None else text,
+        "voice_id": voice_id, "text": speech_text(req.text if text is None else text),
         "model": MODEL, "language": "kor", "prompt": prompt,
-        "output": {"audio_format": "wav", "audio_pitch": 0,
+        "output": {"audio_format": "wav", "audio_pitch": voice_for(req.speaker).pitch,
                    "audio_tempo": voice_for(req.speaker).tempo(TEMPO)},
     }
 
@@ -128,12 +131,12 @@ def synthesize_request(session, req, voice_id):
     segments = []
     start = 0
     for match in PAUSES.finditer(req.text):
-        if req.text[start:match.start()].strip():
+        if readable(speech_text(req.text[start:match.start()])):
             segments.append({"type": "tts", **tts_payload(
                 req, voice_id, req.text[start:match.start()].replace("<|", "〈|"))})
         segments.append({"type": "pause", "duration_seconds": .5})
         start = match.end()
-    if req.text[start:].strip():
+    if readable(speech_text(req.text[start:])):
         segments.append({"type": "tts", **tts_payload(
             req, voice_id, req.text[start:].replace("<|", "〈|"))})
     return checked(session.post(API_HOST + "/v1/text-to-speech/compose",
@@ -146,6 +149,7 @@ class SpeechService:
         self.pending = queue.Queue()
         self.lock = threading.Lock()
         self.generation = 0
+        self.playback_volume = 1.0
         self.closed = threading.Event()
         self.voice_cache = OrderedDict()
         self.audio_cache = OrderedDict()
@@ -153,6 +157,17 @@ class SpeechService:
         self.requested_chars = 0
         self.thread = threading.Thread(target=self._run, daemon=True, name="typecast-speech")
         self.thread.start()
+
+    def set_volume(self, value):
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError("음량은 유한한 숫자여야 합니다.")
+        with self.lock:
+            self.playback_volume = max(0.0, min(1.0, value))
+
+    def get_volume(self):
+        with self.lock:
+            return self.playback_volume
 
     def stop(self):
         with self.lock:
@@ -164,6 +179,11 @@ class SpeechService:
                 break
 
     def say(self, text, *, key, emotion=True, previous_text="", speaker=""):
+        # -20 dB is a 0.1 amplitude multiplier. Apply locally per utterance,
+        # without changing API parameters, cached audio, or the volume slider.
+        playback_gain = .1 if text.lstrip().startswith(
+            tuple("(<[{〈《【〔「『（［｛＜")) else 1.0
+        text = speech_text(text)
         key = key.strip()
         if not key or any(c.isspace() or ord(c) < 32 for c in key):
             raise ValueError("타입캐스트 API 키를 입력하세요. 키 중간에 공백이나 줄바꿈이 있으면 안 됩니다.")
@@ -173,7 +193,8 @@ class SpeechService:
         with self.lock:
             generation = self.generation
         self.pending.put(SpeechRequest(generation, text, key, bool(emotion),
-                                       previous_text[-2000:], speaker))
+                                        speech_text(previous_text)[-2000:], speaker,
+                                        playback_gain))
         return generation
 
     def is_current(self, generation):
@@ -220,8 +241,9 @@ class SpeechService:
             if cancelled():
                 raise Cancelled()
             self.events.put(("voice", {"name": name, "speaker": req.speaker,
-                                       "voice_id": voice_id, "tempo": tempo}))
-            cache_key = (fingerprint, voice_id, tempo, req.smart, req.text, req.previous_text)
+                                       "voice_id": voice_id, "tempo": tempo, "pitch": rule.pitch}))
+            cache_key = (fingerprint, voice_id, tempo, rule.pitch,
+                         req.smart, req.text, req.previous_text)
             if cache_key in self.audio_cache:
                 self.audio_cache.move_to_end(cache_key)
                 return self.audio_cache[cache_key]
@@ -249,7 +271,7 @@ class SpeechService:
                 if not self.is_current(req.generation):
                     continue
                 try:
-                    if pause_only(req.text):
+                    if pause_only(req.text) or not readable(req.text):
                         self.events.put(("speech", "말줄임표 대사 · 0.5초 쉬는 중(API 호출 없음)"))
                         deadline = time.monotonic() + .5
                         while self.is_current(req.generation):
@@ -266,12 +288,14 @@ class SpeechService:
                             pygame.mixer.init()
                         with io.BytesIO(audio) as data:
                             pygame.mixer.music.load(data, "wav")
+                            pygame.mixer.music.set_volume(self.get_volume() * req.playback_gain)
                             pygame.mixer.music.play()
                             self.events.put(("speech", "타입캐스트 화자별 음성 재생 중"))
                             while pygame.mixer.music.get_busy():
                                 if not self.is_current(req.generation):
                                     pygame.mixer.music.stop()
                                     break
+                                pygame.mixer.music.set_volume(self.get_volume() * req.playback_gain)
                                 self.closed.wait(.02)
                             pygame.mixer.music.unload()
                     if self.is_current(req.generation):
@@ -280,6 +304,7 @@ class SpeechService:
                 except Cancelled:
                     pass
                 except Exception as exc:
+                    record_error("speech", exc)
                     if self.is_current(req.generation):
                         self.events.put(("speech_error", safe_error(exc)))
                 finally:

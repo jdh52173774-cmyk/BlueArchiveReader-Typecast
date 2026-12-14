@@ -16,6 +16,16 @@ def normalize_dialogue(value: str) -> str:
     return re.sub(r"\s+", " ", " ".join(lines)).strip()
 
 
+BRACKET_SYMBOLS = "<>[](){}〈〉《》【】〔〕「」『』（）［］｛｝＜＞"
+
+
+def speech_text(value: str) -> str:
+    """Omit bracket glyphs, not their contents; keep punctuation for prosody."""
+    text = normalize_dialogue(value.translate(str.maketrans(
+        {symbol: " " for symbol in BRACKET_SYMBOLS})))
+    return re.sub(r"\s+([,.;:!?，。！？…])", r"\1", text)
+
+
 def normalize_name(value: str) -> str:
     first = next((s.strip() for s in value.splitlines() if s.strip()), "")
     return re.sub(r"\s+", "", first)[:40]
@@ -27,7 +37,7 @@ def readable(text: str) -> bool:
 
 def pause_only(text: str) -> bool:
     """Only explicit pause marks, never an empty or arbitrary punctuation screen."""
-    compact = re.sub(r"\s+", "", text)
+    compact = re.sub(r"\s+", "", speech_text(text))
     return bool(re.fullmatch(r"(?:\.{3,}|[…⋯]+|ㅡ+|[·•]{3,})+", compact))
 
 

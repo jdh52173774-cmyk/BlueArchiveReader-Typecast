@@ -1,4 +1,6 @@
 from PIL import Image, ImageChops, ImageOps
+from PIL import ImageDraw
+from statistics import median
 from core import Region
 
 
@@ -43,14 +45,61 @@ def detect_speaker_region(image, dialogue_region):
     return Region(left, top, right - left, bottom - top)
 
 
-def text_mask(image: Image.Image) -> Image.Image:
+def text_mask(image: Image.Image, preserve_strokes=False) -> Image.Image:
     """Only near-white game lettering, suppressing blue affiliation/background."""
     red, green, blue = image.convert("RGB").split()
     minimum = ImageChops.darker(ImageChops.darker(red, green), blue)
     maximum = ImageChops.lighter(ImageChops.lighter(red, green), blue)
-    bright = minimum.point(lambda x: 255 if x >= 182 else 0)
-    neutral = ImageChops.subtract(maximum, minimum).point(lambda x: 255 if x <= 55 else 0)
+    threshold, color_limit = (130, 65) if preserve_strokes else (182, 55)
+    bright = minimum.point(lambda x: 255 if x >= threshold else 0)
+    neutral = ImageChops.subtract(maximum, minimum).point(lambda x: 255 if x <= color_limit else 0)
     return ImageChops.multiply(bright, neutral)
+
+
+def words_cover_visible_text(mask, boxes):
+    """Reject substantial unrecognized lettering on recognized text rows.
+
+    Ignore tiny dots/edge noise. This is a conservative omission check, not a
+    guarantee that the OCR transcription is correct or the game finished typing.
+    """
+    boxes = [(x, y, w, h) for x, y, w, h in boxes if w > 0 and h > 0]
+    if not boxes:
+        return mask.getbbox() is None
+    height = median(h for _, _, _, h in boxes)
+    margin = max(2, round(height * .12))
+    remaining = mask.copy()
+    draw = ImageDraw.Draw(remaining)
+    for x, y, w, h in boxes:
+        draw.rectangle((int(x) - margin, int(y) - margin,
+                        int(x + w) + margin, int(y + h) + margin), fill=0)
+    bands = []
+    for _, y, _, h in boxes:
+        top, bottom = max(0, int(y) - margin), min(mask.height, int(y + h) + margin)
+        if top < bottom and (top, bottom) not in bands:
+            bands.append((top, bottom))
+    for top, bottom in bands:
+        band = remaining.crop((0, top, mask.width, bottom))
+        columns = [band.crop((x, 0, x + 1, band.height)).getbbox() is not None
+                   for x in range(band.width)]
+        start, last = None, None
+        for x, present in enumerate(columns + [False] * (margin + 2)):
+            if present:
+                if start is None:
+                    start = x
+                last = x
+            if start is not None and x - last > margin:
+                part = band.crop((start, 0, last + 1, band.height))
+                bounds = part.getbbox()
+                if bounds is not None:
+                    actual = part.crop(bounds)
+                    count = actual.histogram()[255]
+                    if (actual.height >= max(8, height * .45)
+                            and actual.width >= max(3, height * .15)
+                            and count >= max(24, height * .9)
+                            and count / (actual.width * actual.height) < .85):
+                        return False
+                start = last = None
+    return True
 
 
 def mask_loss(previous, current):
@@ -117,8 +166,8 @@ def is_ellipsis_mask(mask):
     return min(gaps) >= min(d[2] for d in dots) and max(gaps) <= 2.5 * min(gaps)
 
 
-def prepare_text(image):
-    mask = text_mask(image)
+def prepare_text(image, preserve_strokes=False):
+    mask = text_mask(image, preserve_strokes)
     # Keep relative spacing within each line, with a clean margin around the letters.
     bounds = mask.getbbox()
     if bounds is None:

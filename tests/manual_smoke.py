@@ -26,7 +26,21 @@ def main():
                 assert app.key_entry.cget("show") == "•"
                 assert app.emotion.get() is True
                 assert app.auto_next.get() is False
+                assert app.volume.get() == 100
+                app.change_volume("35")
+                assert app.volume_label.get() == "35%"
+                assert app.speech.get_volume() == .35
+                app.change_volume("100")
                 assert app.ocr_ready
+                sample = "[준코] " + "복사 가능한 긴 대사입니다. " * 25
+                app.last_text.set(sample)
+                assert app.last_text_box.get("1.0", "end-1c") == sample
+                assert app.last_text_box.cget("state") == "disabled"
+                app.select_dialogue_text()
+                selection = tuple(map(str, app.last_text_box.tag_ranges("sel")))
+                app.last_text.set(sample)
+                assert tuple(map(str, app.last_text_box.tag_ranges("sel"))) == selection
+                app.last_text.set("아직 읽은 대사가 없습니다.")
                 def entries(widget):
                     return sum(isinstance(child, ttk.Entry) + entries(child)
                                for child in widget.winfo_children())

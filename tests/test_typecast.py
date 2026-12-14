@@ -115,6 +115,8 @@ class TypecastTests(unittest.TestCase):
         second = session.post.call_args.kwargs["json"]
         self.assertEqual(first["voice_id"], "tc_65a8c82a7e7bded32947497e")
         self.assertEqual(second["voice_id"], "tc_6ae2b38a6c6f117dcc049386")
+        self.assertEqual(first["output"]["audio_pitch"], 0)
+        self.assertEqual(second["output"]["audio_pitch"], 0)
         self.assertEqual(first["text"], second["text"])
         self.assertNotIn("speaker", first)
         self.assertEqual(session.post.call_count, 2)
@@ -147,6 +149,26 @@ class TypecastTests(unittest.TestCase):
             if segment["type"] == "tts":
                 self.assertEqual(segment["voice_id"], "tc_5c3c52caea9791000747155c")
                 self.assertEqual(segment["output"]["audio_tempo"], round(1.15 / 1.2, 6))
+
+    def test_compose_preserves_bright_child_original_pitch(self):
+        service, _ = self.service()
+        session = self.session()
+        service._audio(SpeechRequest(0, "저... 선생님!", "dummy-key", speaker="아로나"))
+        segments = session.post.call_args.kwargs["json"]["segments"]
+        for segment in segments:
+            if segment["type"] == "tts":
+                self.assertEqual(segment["output"]["audio_pitch"], 0)
+
+    def test_compose_preserves_rough_adult_tuning(self):
+        service, _ = self.service()
+        session = self.session()
+        service._audio(SpeechRequest(0, "저... 선생님!", "dummy-key", speaker="네루"))
+        segments = session.post.call_args.kwargs["json"]["segments"]
+        for segment in segments:
+            if segment["type"] == "tts":
+                self.assertEqual(segment["voice_id"], "tc_620c51951c4454a25c855aab")
+                self.assertEqual(segment["output"]["audio_pitch"], 0)
+                self.assertEqual(segment["output"]["audio_tempo"], .9)
 
     def test_pauses_are_one_compose_post(self):
         service, _ = self.service()

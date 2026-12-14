@@ -11,7 +11,8 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "unittest", "tests", "typecast", "pydantic", "aiohttp"],
+    excludes=["pytest", "unittest", "tests", "typecast", "pydantic", "aiohttp",
+              "paddle_ocr", "paddleocr", "paddle", "numpy", "cv2", "scipy"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

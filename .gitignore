@@ -1,4 +1,5 @@
 .venv/
+.venv-paddle/
 __pycache__/
 settings.json
 settings-v2.json

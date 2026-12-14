@@ -19,8 +19,9 @@ from typecast_speech import SpeechService, MODEL
 from worker import OCRWorker
 from ocr_setup import install_ocr, probe_ocr
 from capture import send_game_space
+from error_log import LOG_PATH, install_hooks, record_error
 
-VERSION = "1.1.0-typecast"
+VERSION = "1.2.0-typecast"
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "BlueArchiveReader"
 
 
@@ -60,9 +61,10 @@ class Hotkeys:
 class ReaderApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("블루아카 대사 리더 · Typecast Smart Emotion")
-        self.root.geometry("630x590")
-        self.root.minsize(630, 590)
+        self.root.title("블루아카 대사 리더 · Typecast Smart Emotion"
+                        + (" · PaddleOCR" if os.environ.get("BA_OCR_ENGINE") == "paddle" else ""))
+        self.root.geometry("630x630")
+        self.root.minsize(630, 630)
         self.root.configure(background="#f4f8fc")
         self.events = queue.Queue()
         self.speech = SpeechService(self.events)
@@ -71,6 +73,8 @@ class ReaderApp:
         self.auto_next = tk.BooleanVar(value=False)
         self.emotion = tk.BooleanVar(value=True)
         self.key = tk.StringVar()
+        self.volume = tk.DoubleVar(value=100)
+        self.volume_label = tk.StringVar(value="100%")
         self.previous_dialogue = ""
         self.voice_label = tk.StringVar(value="화자 이름 자동 인식 · 지정 보이스 · SSFM 3.1")
         self.usage = tk.StringVar(value="이번 실행 API 합성 접수: 0자")
@@ -102,6 +106,14 @@ class ReaderApp:
         self.key_entry = ttk.Entry(body, textvariable=self.key, show="•", font=("Segoe UI", 11))
         self.key_entry.pack(fill="x", pady=(4, 10))
         ttk.Button(body, text="음성 테스트 (API 사용량 차감)", command=self.test_voice).pack(fill="x", pady=(0, 10))
+        volume_row = ttk.Frame(body)
+        volume_row.pack(fill="x", pady=(0, 12))
+        ttk.Label(volume_row, text="재생 음량").pack(side="left")
+        self.volume_slider = ttk.Scale(
+            volume_row, from_=0, to=100, variable=self.volume,
+            command=self.change_volume)
+        self.volume_slider.pack(side="left", fill="x", expand=True, padx=10)
+        ttk.Label(volume_row, textvariable=self.volume_label, width=5).pack(side="right")
         self.auto_check = ttk.Checkbutton(
             body, text="자동읽기 · 다 읽으면 Space로 다음 대사 넘기기",
             variable=self.auto_next)
@@ -113,12 +125,41 @@ class ReaderApp:
                                  command=self.toggle, state="disabled")
         self.button.pack(fill="x")
         ttk.Label(body, textvariable=self.status, wraplength=530, foreground="#235d7c").pack(anchor="w", pady=(12, 4))
-        ttk.Label(body, textvariable=self.last_text, wraplength=530, foreground="#495663").pack(anchor="w")
+        ttk.Label(body, text="인식 대사 · 드래그 선택 / Ctrl+C 복사",
+                  foreground="#677987").pack(anchor="w", pady=(4, 3))
+        self.last_text_box = tk.Text(
+            body, height=3, wrap="word", font=("Malgun Gothic", 10),
+            foreground="#495663", background="white", relief="solid", borderwidth=1,
+            exportselection=False, state="disabled", cursor="xterm")
+        self.last_text_box.pack(fill="x")
+        self.last_text_box.bind("<Control-a>", self.select_dialogue_text)
+        self.last_text_box.bind("<Control-A>", self.select_dialogue_text)
+        self.last_text.trace_add("write", self.refresh_dialogue_text)
+        self.refresh_dialogue_text()
         ttk.Label(body, textvariable=self.usage, wraplength=570, foreground="#677987").pack(anchor="w", pady=(8, 0))
         ttk.Label(body, text="시작 시 자동 최소화 · F8 감시 중지/시작 · F9 음성 중단",
                   foreground="#677987").pack(anchor="w", pady=(5, 0))
         ttk.Label(body, text="시작·테스트 시 대사와 이전 대사가 타입캐스트에 전송되고 사용량이 차감됩니다.\n키는 메모리에만 보관합니다. 무료 API 플랜은 비상업적 이용·출처 표기가 필요합니다.\nAI 음성: Typecast https://typecast.ai",
                   wraplength=570, foreground="#9c7027", font=("Malgun Gothic", 9)).pack(anchor="w", pady=(5, 0))
+
+    def refresh_dialogue_text(self, *_):
+        text = self.last_text.get()
+        # Don't destroy the user's drag selection on identical OCR frames.
+        if self.last_text_box.get("1.0", "end-1c") == text:
+            return
+        self.last_text_box.configure(state="normal")
+        self.last_text_box.delete("1.0", "end")
+        self.last_text_box.insert("1.0", text)
+        self.last_text_box.configure(state="disabled")
+
+    def select_dialogue_text(self, _event=None):
+        self.last_text_box.tag_add("sel", "1.0", "end-1c")
+        return "break"
+
+    def change_volume(self, value):
+        percent = max(0, min(100, round(float(value))))
+        self.volume_label.set(f"{percent}%")
+        self.speech.set_volume(percent / 100)
 
     def toggle(self):
         if self.worker is not None:
@@ -153,9 +194,17 @@ class ReaderApp:
             return
         self.checking_ocr = True
         self.button.configure(text="한국어 OCR 확인 중…", state="disabled")
-        self.status.set("이 PC의 Windows 한국어 OCR 설치 여부를 확인하고 있습니다.")
+        self.status.set("한국어 OCR 실행 환경을 확인하고 있습니다.")
         def task():
-            self.events.put(("ocr_probe", probe_ocr()))
+            if os.environ.get("BA_OCR_ENGINE") == "paddle":
+                import importlib.util
+                ready = all(importlib.util.find_spec(name) is not None
+                            for name in ("paddle", "paddleocr", "numpy"))
+                result = {"state": "ready" if ready else "error",
+                          "message": "PaddleOCR 패키지가 없습니다. run-paddle.bat으로 실행하세요."}
+            else:
+                result = probe_ocr()
+            self.events.put(("ocr_probe", result))
         threading.Thread(target=task, daemon=True, name="ocr-capability-check").start()
 
     def begin_ocr_install(self):
@@ -167,6 +216,7 @@ class ReaderApp:
             try:
                 result = install_ocr()
             except Exception as exc:
+                record_error("ocr_setup", exc)
                 result = {"ok": False, "message": f"OCR 설치 오류: {exc}"}
             if result.get("ok"):
                 result["probe"] = probe_ocr()
@@ -200,6 +250,7 @@ class ReaderApp:
             if self.auto_next_active and worker is not None:
                 self.pending_advance = (generation, worker, epoch)
         except Exception as exc:
+            record_error("read", exc)
             self.stop(str(exc))
             self.root.deiconify()
 
@@ -244,7 +295,7 @@ class ReaderApp:
             if event == "ocr":
                 worker, epoch, speaker, text = value
                 if self.worker is worker and not worker.stop_event.is_set() and worker.gate.accepts(epoch, time.monotonic()):
-                    self.last_text.set(f"[{speaker or '이름 미인식'}] {text[:180]}"
+                    self.last_text.set(f"[{speaker or '이름 미인식'}] {text}"
                                        if text else "대사 글자가 나타나기를 기다리는 중…")
             elif event == "stable":
                 worker, epoch, speaker, text = value
@@ -277,11 +328,12 @@ class ReaderApp:
             elif event == "speech_error":
                 self.stop("음성 오류: " + value)
                 self.root.deiconify()
-                messagebox.showerror("음성 오류", value, parent=self.root)
+                messagebox.showerror("음성 오류", value + f"\n\n오류 로그: {LOG_PATH}", parent=self.root)
             elif event == "speech":
                 self.status.set(value)
             elif event == "voice":
-                self.voice_label.set(f"{value['speaker'] or '기본'} → {value['name']} · 속도 {value['tempo']:.3f}배")
+                pitch = f" · 음높이 {value['pitch']:+d}반음" if value.get("pitch") else ""
+                self.voice_label.set(f"{value['speaker'] or '기본'} → {value['name']} · 속도 {value['tempo']:.3f}배{pitch}")
             elif event == "usage":
                 self.usage.set(f"이번 실행 API 합성 접수: {value:,}자 · 실제 잔여량·과금은 계정에서 확인")
             elif event == "speech_finished":
@@ -349,7 +401,7 @@ def self_test(report):
         engine = WindowsOCR()
         blank = asyncio.run(engine.recognize(Image.new("RGB", (200, 60), "white")))
         from typecast_speech import SpeechRequest, tts_payload
-        from speaker_voices import VOICE_RULES, DEFAULT_VOICE_ID, voice_for
+        from speaker_voices import VOICE_RULES, DEFAULT_VOICE_ID, voice_for, canonical_speaker
         request = tts_payload(SpeechRequest(0, "확인", "unused-test-key"), "tc_dependency_test")
         result.update(ok=True, korean_ocr=True, blank_result=blank,
                       model=MODEL, smart=request["prompt"]["emotion_type"],
@@ -357,8 +409,19 @@ def self_test(report):
                       emotion_supported=True, emotion_default=True, network_called=False,
                       speaker_routing=True, mapped_names=len(VOICE_RULES),
                       default_voice_id=DEFAULT_VOICE_ID,
-                      voice_checks={name: voice_for(name).voice_id
-                                    for name in ("아로나", "유우카", "아스나", "총학생회장")},
+                       voice_checks={name: voice_for(name).voice_id
+                                     for name in ("아로나", "유우카", "아스나", "총학생회장")},
+                       windows_ocr=True, paddle_bundled=False,
+                       volume_control=True, copyable_dialogue=True,
+                       bracket_attenuation_db=-20,
+                       name_retry_seconds=.3, name_fallback_seconds=2,
+                       error_log=str(LOG_PATH),
+                       name_alias_checks={name: canonical_speaker(name)
+                                          for name in ("사기", "하나", "제리노", "지아키", "이부기", "노아 세미나")},
+                       voice_tuning={name: {"voice_id": voice_for(name).voice_id,
+                                            "pitch": voice_for(name).pitch,
+                                            "tempo": voice_for(name).tempo()}
+                                     for name in ("노아", "아코", "모에", "사키", "카스미", "미유")},
                       audio_import=pygame.version.ver)
     except Exception as exc:
         result["error"] = str(exc)
@@ -367,6 +430,7 @@ def self_test(report):
 
 
 def main():
+    install_hooks()
     enable_dpi()
     if "--self-test-report" in sys.argv:
         index = sys.argv.index("--self-test-report")
@@ -392,6 +456,7 @@ def main():
         return 0
     try:
         root = tk.Tk()
+        root.report_callback_exception = lambda kind, exc, tb: record_error("tk_callback", exc, tb)
         ReaderApp(root)
         root.mainloop()
     finally:

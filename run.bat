@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set BA_OCR_ENGINE=windows
 pushd "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
     echo First run: installing the Python environment...
