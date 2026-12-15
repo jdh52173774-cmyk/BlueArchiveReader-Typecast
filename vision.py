@@ -56,6 +56,39 @@ def text_mask(image: Image.Image, preserve_strokes=False) -> Image.Image:
     return ImageChops.multiply(bright, neutral)
 
 
+def _small_dot_cluster(image, text_height):
+    """Distinguish several tiny dots on mixed baselines from a missed glyph."""
+    points = {(x, y) for y in range(image.height) for x in range(image.width)
+              if image.getpixel((x, y)) >= 128}
+    limit = max(4, round(text_height * .22))
+    dots = []
+    while points:
+        seed = points.pop()
+        stack, component = [seed], [seed]
+        while stack:
+            x, y = stack.pop()
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    neighbour = (x + dx, y + dy)
+                    if neighbour in points:
+                        points.remove(neighbour)
+                        stack.append(neighbour)
+                        component.append(neighbour)
+        xs, ys = zip(*component)
+        width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+        if (min(width, height) < 2 or max(width, height) > limit
+                or not .6 <= width / height <= 1.7
+                or len(component) / (width * height) < .6):
+            return False
+        dots.append((min(xs), min(ys), max(xs), max(ys)))
+        if len(dots) > 18:
+            return False
+    if len(dots) < 3:
+        return False
+    # An ellipsis may be followed by a period lower on the text baseline.
+    return image.height <= max(8, text_height * .55)
+
+
 def words_cover_visible_text(mask, boxes):
     """Reject substantial unrecognized lettering on recognized text rows.
 
@@ -97,7 +130,8 @@ def words_cover_visible_text(mask, boxes):
                             and actual.width >= max(3, height * .15)
                             and count >= max(24, height * .9)
                             and count / (actual.width * actual.height) < .85):
-                        return False
+                        if not _small_dot_cluster(actual, height):
+                            return False
                 start = last = None
     return True
 

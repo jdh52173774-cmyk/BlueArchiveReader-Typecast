@@ -23,18 +23,27 @@ def main():
     subprocess.run([str(exe), "--self-test-report", str(report)], check=True, timeout=90)
     data = json.loads(report.read_text(encoding="utf-8"))
     assert data["ok"] and data["version"] == args.version + "-typecast"
-    assert data["mapped_names"] == 213 and not data["network_called"]
+    assert data["mapped_names"] == 216 and not data["network_called"]
     assert data["name_alias_checks"]["이부기"] == "이부키"
     assert data["name_alias_checks"]["제리노"] == "체리노"
     assert data["voice_tuning"]["아코"]["voice_id"] == "tc_6aab6f4f07622ec83b7ec21a"
     assert data["voice_tuning"]["사키"]["pitch"] == -2
     assert data["voice_tuning"]["미유"]["tempo"] == .9775
+    assert data["individual_voice_settings"]
+    assert data["api_console_url"] == "https://studio.typecast.ai/developers/api/api-key"
+    for name, pitch, tempo in (("사오리", -1, 1.0), ("아츠코", -1, 1.15),
+                              ("오웰", -2, .9), ("데칼코마니", -1, 1.15),
+                              ("아리우스", 1, 1.0), ("게헨나", -1, 1.0)):
+        assert data["voice_tuning"][name]["pitch"] == pitch
+        assert data["voice_tuning"][name]["tempo"] == tempo
+    assert data["voice_tuning"]["사오리"]["voice_id"] == "tc_676cda78bde49be9d17f38e0"
     from PyInstaller.archive.readers import CArchiveReader
     archive = CArchiveReader(str(exe))
     modules = set(archive.open_embedded_archive("PYZ.pyz").toc)
-    for name in ("app", "speaker_voices", "ocr", "worker", "error_log", "typecast_speech"):
+    for name in ("app", "speaker_voices", "character_voices", "ocr", "worker", "error_log", "typecast_speech"):
         assert name in modules or name in archive.toc, name
-    assert not any(name.split(".")[0] in {"paddle", "paddleocr", "paddle_ocr", "numpy", "cv2", "tests"}
+    assert not any(name.split(".")[0] in {"paddle", "paddleocr", "paddle_ocr", "numpy", "cv2", "tests",
+                                         "legacy_voice_groups"}
                    for name in modules)
     for name in archive.toc:
         parts = Path(name).parts

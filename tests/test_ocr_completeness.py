@@ -28,6 +28,24 @@ class OCRCompletenessTests(unittest.TestCase):
             draw.rectangle((x, 34, x + 2, 36), fill=255)
         self.assertTrue(words_cover_visible_text(mask, ((10, 10, 51, 30),)))
 
+    def test_ellipsis_with_lower_period_is_not_a_missing_letter(self):
+        mask = Image.new("L", (220, 70), 0)
+        draw = ImageDraw.Draw(mask)
+        draw.rectangle((10, 10, 60, 39), outline=255, width=3)
+        for x in (90, 98, 106):
+            draw.rectangle((x, 20, x + 3, 23), fill=255)
+        draw.rectangle((114, 30, 117, 33), fill=255)
+        self.assertTrue(words_cover_visible_text(mask, ((10, 10, 51, 30),)))
+
+    def test_missing_word_beside_dots_still_blocks(self):
+        mask = Image.new("L", (220, 70), 0)
+        draw = ImageDraw.Draw(mask)
+        draw.rectangle((10, 10, 60, 39), outline=255, width=3)
+        draw.rectangle((100, 10, 124, 39), outline=255, width=3)
+        for x in (130, 138, 146):
+            draw.rectangle((x, 23, x + 3, 26), fill=255)
+        self.assertFalse(words_cover_visible_text(mask, ((10, 10, 51, 30),)))
+
     def test_stroke_conflict_keeps_original_but_blocks_speech(self):
         engine = WindowsOCR.__new__(WindowsOCR)
         engine._read = AsyncMock(side_effect=[

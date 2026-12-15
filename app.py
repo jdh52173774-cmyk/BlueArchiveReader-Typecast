@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from tkinter import messagebox, ttk
 
 from core import normalize_dialogue
@@ -21,7 +22,8 @@ from ocr_setup import install_ocr, probe_ocr
 from capture import send_game_space
 from error_log import LOG_PATH, install_hooks, record_error
 
-VERSION = "1.2.0-typecast"
+VERSION = "1.3.0-typecast"
+API_CONSOLE_URL = "https://studio.typecast.ai/developers/api/api-key"
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "BlueArchiveReader"
 
 
@@ -102,7 +104,12 @@ class ReaderApp:
         body.pack(fill="both", expand=True)
         ttk.Label(body, text="블루아카 자동 대사 리더", style="Title.TLabel").pack(anchor="w")
         ttk.Label(body, textvariable=self.voice_label).pack(anchor="w", pady=(3, 15))
-        ttk.Label(body, text="타입캐스트 API 키").pack(anchor="w")
+        key_header = ttk.Frame(body)
+        key_header.pack(fill="x")
+        ttk.Label(key_header, text="타입캐스트 API 키").pack(side="left")
+        self.api_link_button = ttk.Button(
+            key_header, text="API 키 발급 페이지 ↗", command=self.open_api_console)
+        self.api_link_button.pack(side="right")
         self.key_entry = ttk.Entry(body, textvariable=self.key, show="•", font=("Segoe UI", 11))
         self.key_entry.pack(fill="x", pady=(4, 10))
         ttk.Button(body, text="음성 테스트 (API 사용량 차감)", command=self.test_voice).pack(fill="x", pady=(0, 10))
@@ -141,6 +148,17 @@ class ReaderApp:
                   foreground="#677987").pack(anchor="w", pady=(5, 0))
         ttk.Label(body, text="시작·테스트 시 대사와 이전 대사가 타입캐스트에 전송되고 사용량이 차감됩니다.\n키는 메모리에만 보관합니다. 무료 API 플랜은 비상업적 이용·출처 표기가 필요합니다.\nAI 음성: Typecast https://typecast.ai",
                   wraplength=570, foreground="#9c7027", font=("Malgun Gothic", 9)).pack(anchor="w", pady=(5, 0))
+
+    def open_api_console(self):
+        try:
+            if not webbrowser.open_new_tab(API_CONSOLE_URL):
+                raise RuntimeError("Browser unavailable")
+        except Exception as exc:
+            record_error("api_console", exc)
+            messagebox.showerror(
+                "API 페이지 열기 실패",
+                "브라우저에서 아래 주소를 직접 열어주세요.\n" + API_CONSOLE_URL,
+                parent=self.root)
 
     def refresh_dialogue_text(self, *_):
         text = self.last_text.get()
@@ -407,7 +425,10 @@ def self_test(report):
                       model=MODEL, smart=request["prompt"]["emotion_type"],
                       auto_next_supported=True, auto_next_default=False,
                       emotion_supported=True, emotion_default=True, network_called=False,
-                      speaker_routing=True, mapped_names=len(VOICE_RULES),
+                       speaker_routing=True, mapped_names=len(VOICE_RULES),
+                       individual_voice_settings=True,
+                       api_console_url=API_CONSOLE_URL,
+                       short_speaker_retry=True,
                       default_voice_id=DEFAULT_VOICE_ID,
                        voice_checks={name: voice_for(name).voice_id
                                      for name in ("아로나", "유우카", "아스나", "총학생회장")},
@@ -421,7 +442,8 @@ def self_test(report):
                        voice_tuning={name: {"voice_id": voice_for(name).voice_id,
                                             "pitch": voice_for(name).pitch,
                                             "tempo": voice_for(name).tempo()}
-                                     for name in ("노아", "아코", "모에", "사키", "카스미", "미유")},
+                                     for name in ("노아", "아코", "모에", "사키", "카스미", "미유",
+                                                  "사오리", "아츠코", "오웰", "데칼코마니", "아리우스", "게헨나")},
                       audio_import=pygame.version.ver)
     except Exception as exc:
         result["error"] = str(exc)

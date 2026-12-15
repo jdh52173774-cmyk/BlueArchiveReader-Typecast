@@ -32,6 +32,9 @@ async def recognize_speaker(engine, crop):
         preserved = canonical_speaker(await engine.recognize(crop, enhance="strokes"))
         if known_speaker(preserved):
             return preserved
+        short = await engine.recognize_short_speaker(crop)
+        if known_speaker(short):
+            return short
     return enhanced or raw
 
 

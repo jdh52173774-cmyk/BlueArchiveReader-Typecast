@@ -35,7 +35,7 @@ def record_error(event, exc=None, tb=None):
     """Only fixed event IDs, error type/status and code locations are recorded."""
     try:
         if event not in {"speech", "ocr", "read", "startup", "tk_callback",
-                         "unhandled", "thread", "ocr_setup"}:
+                         "unhandled", "thread", "ocr_setup", "api_console"}:
             event = "unhandled"
         entry = {"time": datetime.now(timezone.utc).astimezone().isoformat(),
                  "event": event}

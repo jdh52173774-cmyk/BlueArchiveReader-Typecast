@@ -167,8 +167,8 @@ class TypecastTests(unittest.TestCase):
         for segment in segments:
             if segment["type"] == "tts":
                 self.assertEqual(segment["voice_id"], "tc_620c51951c4454a25c855aab")
-                self.assertEqual(segment["output"]["audio_pitch"], 0)
-                self.assertEqual(segment["output"]["audio_tempo"], .9)
+                self.assertEqual(segment["output"]["audio_pitch"], -1)
+                self.assertEqual(segment["output"]["audio_tempo"], 1.0)
 
     def test_pauses_are_one_compose_post(self):
         service, _ = self.service()

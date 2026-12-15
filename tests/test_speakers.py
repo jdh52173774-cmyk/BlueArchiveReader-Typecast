@@ -7,12 +7,13 @@ from PIL import Image
 
 from core import Region, StableDialogue
 from speaker_voices import (
-    DEFAULT_VOICE_ID, GROUPS, OVERRIDDEN_NAMES, VOICE_RULES, PageSpeaker,
+    DEFAULT_VOICE_ID, VOICE_RULES, PageSpeaker,
     canonical_speaker, known_speaker, voice_for,
 )
 from typecast_speech import SpeechRequest, tts_payload
 from vision import detect_speaker_region
 from worker import OCRWorker, recognize_speaker
+from legacy_voice_groups import GROUPS, OVERRIDDEN_NAMES
 
 
 class SpeakerTests(unittest.TestCase):
@@ -23,11 +24,12 @@ class SpeakerTests(unittest.TestCase):
             self.assertRegex(voice_id, r"^tc_[a-f0-9]{24}$")
             for name in names.split():
                 expected[name] = (voice_id, slower_by)
-        self.assertEqual(set(expected), set(VOICE_RULES))
+        self.assertEqual(set(expected) | {"오웰", "아리우스"}, set(VOICE_RULES))
         for name, (voice_id, slower_by) in expected.items():
             with self.subTest(name=name):
-                self.assertEqual(voice_for(name).voice_id, voice_id)
-                self.assertEqual(voice_for(name).slower_by, slower_by)
+                self.assertEqual(voice_for(name).voice_id,
+                                 "tc_676cda78bde49be9d17f38e0" if name == "사오리" else voice_id)
+                self.assertEqual(voice_for(name).label, name)
 
     def test_duplicates_use_last_group(self):
         self.assertEqual(OVERRIDDEN_NAMES, {"미사키", "노도카", "하나에"})
@@ -83,16 +85,16 @@ class SpeakerTests(unittest.TestCase):
     def test_hina_moved_to_elegant_voice(self):
         rule = voice_for("히나")
         self.assertEqual(rule.voice_id, "tc_676cda78bde49be9d17f38e0")
-        self.assertEqual(rule.label, "고급스러운 목소리")
+        self.assertEqual(rule.label, "히나")
         self.assertEqual(rule.tempo(), 1.15)
         self.assertEqual(rule.pitch, 0)
 
     def test_kasumi_moved_to_rough_adult_voice(self):
         rule = voice_for("카스미")
-        self.assertEqual(rule.label, "거친 성인 목소리")
+        self.assertEqual(rule.label, "카스미")
         self.assertEqual(rule.voice_id, "tc_620c51951c4454a25c855aab")
-        self.assertEqual(rule.pitch, 0)
-        self.assertEqual(rule.tempo(), .9)
+        self.assertEqual(rule.pitch, -1)
+        self.assertEqual(rule.tempo(), 1.0)
 
     def test_hina_ocr_correction_does_not_change_hanae(self):
         self.assertEqual(canonical_speaker("하나"), "히나")
@@ -116,15 +118,24 @@ class SpeakerTests(unittest.TestCase):
 
     def test_updated_rough_adult_voice(self):
         for name in GROUPS[9][3].split():
-            self.assertEqual(voice_for(name).voice_id, "tc_620c51951c4454a25c855aab")
+            self.assertEqual(voice_for(name).voice_id,
+                             "tc_676cda78bde49be9d17f38e0" if name == "사오리"
+                             else "tc_620c51951c4454a25c855aab")
 
     def test_group_specific_pitch(self):
         high_adult_names = set(GROUPS[8][3].split())
         slow_child_names = set(GROUPS[3][3].split())
+        rough_adult_names = set(GROUPS[9][3].split())
         for name, rule in VOICE_RULES.items():
             expected = 2 if name in high_adult_names or name in slow_child_names else 0
-            if name == "사키":
+            if name in rough_adult_names:
+                expected = -1
+            if name in ("사키", "오웰"):
                 expected = -2
+            if name in ("데칼코마니", "아츠코"):
+                expected = -1
+            if name == "아리우스":
+                expected = 1
             self.assertEqual(rule.pitch, expected, name)
         self.assertEqual(voice_for("미등록").pitch, 0)
         req = SpeechRequest(0, "대사", "dummy", speaker="아로나")
@@ -156,6 +167,18 @@ class SpeakerTests(unittest.TestCase):
         self.assertEqual(voice_for("제리노").voice_id, "tc_65a8c82a7e7bded32947497e")
         from core import speech_text
         self.assertEqual(speech_text("제리노"), "제리노")
+
+    def test_gehenna_aliases_use_rough_adult_voice(self):
+        for name in ("게혠나", "게헨나", "게헌!나", "게헌!나 소속명"):
+            self.assertEqual(canonical_speaker(name), "게헨나")
+            self.assertTrue(known_speaker(name))
+            rule = voice_for(name)
+            self.assertEqual(rule.label, "게헨나")
+            self.assertEqual(rule.voice_id, "tc_620c51951c4454a25c855aab")
+            self.assertEqual(rule.tempo(), 1.0)
+            self.assertEqual(rule.pitch, -1)
+        from core import speech_text
+        self.assertEqual(speech_text("게혠나 게헌!나"), "게혠나 게헌!나")
 
     def test_ibuki_name_ocr_alias(self):
         self.assertEqual(canonical_speaker("이부기"), "이부키")
@@ -194,7 +217,7 @@ class SpeakerTests(unittest.TestCase):
     def test_saki_restored_to_low_teen_preserves_individual_pitch(self):
         rule = voice_for("사키")
         self.assertEqual(rule.voice_id, "tc_67b68ff3ba5438793103bfab")
-        self.assertEqual(rule.label, "낮은 청소년 목소리")
+        self.assertEqual(rule.label, "사키")
         self.assertEqual(rule.pitch, -2)
         self.assertEqual(rule.tempo(), round(1.15 / 1.1, 6))
         self.assertEqual(voice_for("주리").pitch, 0)
@@ -204,7 +227,7 @@ class SpeakerTests(unittest.TestCase):
 
     def test_noa_moved_to_calm_adult(self):
         rule = voice_for("노아")
-        self.assertEqual(rule.label, "차분한 성인 목소리")
+        self.assertEqual(rule.label, "노아")
         self.assertEqual(rule.voice_id, "tc_6aab6f4f07622ec83b7ec21a")
         self.assertEqual(rule.tempo(), 1.15)
         self.assertEqual(rule.pitch, 0)
@@ -212,14 +235,14 @@ class SpeakerTests(unittest.TestCase):
 
     def test_ako_moved_to_calm_adult(self):
         rule = voice_for("아코")
-        self.assertEqual(rule.label, "차분한 성인 목소리")
+        self.assertEqual(rule.label, "아코")
         self.assertEqual(rule.voice_id, "tc_6aab6f4f07622ec83b7ec21a")
         self.assertEqual(rule.tempo(), 1.15)
         self.assertEqual(rule.pitch, 0)
 
     def test_moe_moved_to_low_teen(self):
         rule = voice_for("모에")
-        self.assertEqual(rule.label, "낮은 청소년 목소리")
+        self.assertEqual(rule.label, "모에")
         self.assertEqual(rule.voice_id, "tc_67b68ff3ba5438793103bfab")
         self.assertEqual(rule.tempo(), round(1.15 / 1.1, 6))
         self.assertEqual(rule.pitch, 0)
@@ -228,16 +251,18 @@ class SpeakerTests(unittest.TestCase):
         self.assertEqual(output["audio_pitch"], 0)
         self.assertEqual(output["audio_tempo"], round(1.15 / 1.1, 6))
 
-    def test_rough_adult_has_original_pitch_and_absolute_point_nine_speed(self):
+    def test_former_rough_adult_has_minus_one_semitone_and_normal_speed(self):
         for name in GROUPS[9][3].split():
             rule = voice_for(name)
-            self.assertEqual(rule.voice_id, "tc_620c51951c4454a25c855aab")
-            self.assertEqual(rule.pitch, 0)
-            self.assertEqual(rule.tempo(), .9)
+            self.assertEqual(rule.voice_id,
+                             "tc_676cda78bde49be9d17f38e0" if name == "사오리"
+                             else "tc_620c51951c4454a25c855aab")
+            self.assertEqual(rule.pitch, -1)
+            self.assertEqual(rule.tempo(), 1.0)
             req = SpeechRequest(0, "테스트 대사", "dummy", speaker=name)
             output = tts_payload(req, rule.voice_id)["output"]
-            self.assertEqual(output["audio_pitch"], 0)
-            self.assertEqual(output["audio_tempo"], .9)
+            self.assertEqual(output["audio_pitch"], -1)
+            self.assertEqual(output["audio_tempo"], 1.0)
 
     def test_name_crop_tracks_detected_separator_and_stays_out_of_body(self):
         frame = Image.new("RGB", (1463, 823))

@@ -123,6 +123,32 @@ class WindowsOCR:
             self._name_strokes = KieukHistory()
         return self._name_strokes.apply((await self._read(image, enhance)).text)
 
+    async def recognize_short_speaker(self, image):
+        """Windows OCR may ignore a single Hangul glyph. Require two matching
+        reads of duplicated *pixels*, not guessed text or affiliation aliases."""
+        from speaker_voices import known_speaker
+        bounds = text_mask(image).getbbox()
+        if bounds is None:
+            return ""
+        width, height = bounds[2] - bounds[0], bounds[3] - bounds[1]
+        if height < 12 or not .45 <= width / height <= 1.4:
+            return ""
+        prepared = prepare_text(image)
+        gap = 16
+        repeated = Image.new("L", (prepared.width * 2 + gap, prepared.height), 255)
+        repeated.paste(prepared, (0, 0))
+        repeated.paste(prepared, (prepared.width + gap, 0))
+        reading = await self._read(repeated, False)
+        compact = re.sub(r"\s+", "", reading.text)
+        if (len(compact) != 2 or compact[0] != compact[1]
+                or not known_speaker(compact[0]) or len(reading.boxes) != 2):
+            return ""
+        centers = sorted(x + w / 2 for x, y, w, h in reading.boxes)
+        if not (0 <= centers[0] < prepared.width
+                and prepared.width + gap <= centers[1] < repeated.width):
+            return ""
+        return compact[0]
+
     async def recognize_dialogue(self, image: Image.Image) -> OCRReading:
         # Reuse a verified result for identical pixels. Unverified readings
         # still retry, and reset_page() invalidates this cache.
