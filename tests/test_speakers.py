@@ -24,11 +24,14 @@ class SpeakerTests(unittest.TestCase):
             self.assertRegex(voice_id, r"^tc_[a-f0-9]{24}$")
             for name in names.split():
                 expected[name] = (voice_id, slower_by)
-        self.assertEqual(set(expected) | {"오웰", "아리우스"}, set(VOICE_RULES))
+        self.assertEqual(set(expected) | {"오웰", "아리우스", "지하생활자", "백화요란", "음양부원", "망량즈", "방위차장", "카이저", "시민", "골공트", "어부"}, set(VOICE_RULES))
         for name, (voice_id, slower_by) in expected.items():
             with self.subTest(name=name):
                 self.assertEqual(voice_for(name).voice_id,
-                                 "tc_676cda78bde49be9d17f38e0" if name == "사오리" else voice_id)
+                                 "tc_676cda78bde49be9d17f38e0" if name in ("사오리", "리오", "프라나")
+                                 else "tc_602bd483b1837361b08c1ab6" if name == "쿠즈노하"
+                                 else "tc_66e266f9c568136dce8164e5" if name == "아오이"
+                                 else "tc_6aab6f4f07622ec83b7ec21a" if name == "아야메" else voice_id)
                 self.assertEqual(voice_for(name).label, name)
 
     def test_duplicates_use_last_group(self):
@@ -59,8 +62,8 @@ class SpeakerTests(unittest.TestCase):
         for label in ("노아 세미나", "노아 임의소속명", "노아\t세미나", "노아세미나"):
             self.assertEqual(canonical_speaker(label), "노아")
             self.assertEqual(voice_for(label), voice_for("노아"))
-        self.assertEqual(canonical_speaker("하마리 세미나"), "하마리")
-        self.assertFalse(known_speaker("하마리 세미나"))
+        self.assertEqual(canonical_speaker("미등록이름 세미나"), "미등록이름")
+        self.assertFalse(known_speaker("미등록이름 세미나"))
         from core import speech_text
         self.assertEqual(speech_text("그나저나 히마리 부장이 직접 작성한 설계도라니"),
                          "그나저나 히마리 부장이 직접 작성한 설계도라니")
@@ -69,7 +72,7 @@ class SpeakerTests(unittest.TestCase):
         req = SpeechRequest(0, "선생님, 안녕하세요.", "dummy", True, "", "프라나")
         rule = voice_for(req.speaker)
         body = tts_payload(req, rule.voice_id)
-        self.assertEqual(body["voice_id"], "tc_6699eb5749dfac016c29445c")
+        self.assertEqual(body["voice_id"], "tc_676cda78bde49be9d17f38e0")
         self.assertEqual(body["output"]["audio_tempo"], round(1.15 / 1.1, 6))
         self.assertEqual(body["text"], "선생님, 안녕하세요.")
         self.assertNotIn("speaker", body)
@@ -120,6 +123,7 @@ class SpeakerTests(unittest.TestCase):
         for name in GROUPS[9][3].split():
             self.assertEqual(voice_for(name).voice_id,
                              "tc_676cda78bde49be9d17f38e0" if name == "사오리"
+                             else "tc_6aab6f4f07622ec83b7ec21a" if name == "아야메"
                              else "tc_620c51951c4454a25c855aab")
 
     def test_group_specific_pitch(self):
@@ -130,18 +134,44 @@ class SpeakerTests(unittest.TestCase):
             expected = 2 if name in high_adult_names or name in slow_child_names else 0
             if name in rough_adult_names:
                 expected = -1
-            if name in ("사키", "오웰"):
+            if name in ("사키", "오웰", "검은"):
                 expected = -2
-            if name in ("데칼코마니", "아츠코"):
+            if name in ("데칼코마니", "아츠코", "아오이"):
                 expected = -1
             if name == "아리우스":
                 expected = 1
+            if name == "리오":
+                expected = 0
+            if name == "히마리":
+                expected = 2
+            if name == "호시노":
+                expected = 1
+            if name == "지하생활자":
+                expected = 2
+            if name == "아로나":
+                expected = -1
+            if name == "치세":
+                expected = 2
+            if name == "방위차장":
+                expected = 7
+            if name == "카이저":
+                expected = -5
+            if name == "시민":
+                expected = 3
+            if name == "네루":
+                expected = 0
+            if name == "아카네":
+                expected = 2
+            if name == "골공트":
+                expected = -3
+            if name == "어부":
+                expected = -4
             self.assertEqual(rule.pitch, expected, name)
         self.assertEqual(voice_for("미등록").pitch, 0)
         req = SpeechRequest(0, "대사", "dummy", speaker="아로나")
         body = tts_payload(req, voice_for("아로나").voice_id)
-        self.assertEqual(body["output"]["audio_pitch"], 0)
-        self.assertEqual(body["output"]["audio_tempo"], 1.15)
+        self.assertEqual(body["output"]["audio_pitch"], -1)
+        self.assertEqual(body["output"]["audio_tempo"], 1.2)
         adult = SpeechRequest(0, "대사", "dummy", speaker="아스나")
         adult_body = tts_payload(adult, voice_for("아스나").voice_id)
         self.assertEqual(adult_body["voice_id"], "tc_602bd483b1837361b08c1ab6")
@@ -152,11 +182,11 @@ class SpeakerTests(unittest.TestCase):
         for name in GROUPS[3][3].split():
             rule = voice_for(name)
             self.assertEqual(rule.voice_id, "tc_5c547544fcfee90007fed454")
-            self.assertEqual(rule.pitch, 2)
+            self.assertEqual(rule.pitch, 1 if name == "호시노" else 2)
             self.assertAlmostEqual(rule.tempo(), 1.15 * .85)
             output = tts_payload(SpeechRequest(0, "테스트 대사", "dummy", speaker=name),
                                  rule.voice_id)["output"]
-            self.assertEqual(output["audio_pitch"], 2)
+            self.assertEqual(output["audio_pitch"], 1 if name == "호시노" else 2)
             self.assertEqual(output["audio_tempo"], .9775)
 
     def test_cherino_name_ocr_alias(self):
@@ -179,6 +209,29 @@ class SpeakerTests(unittest.TestCase):
             self.assertEqual(rule.pitch, -1)
         from core import speech_text
         self.assertEqual(speech_text("게혠나 게헌!나"), "게혠나 게헌!나")
+
+    def test_golgont_name_ocr_alias_does_not_rewrite_dialogue(self):
+        self.assertEqual(canonical_speaker("고큦트"), "골공트")
+        self.assertEqual(canonical_speaker("고큦트 소속명"), "골공트")
+        self.assertEqual(voice_for("고큦트"), voice_for("골공트"))
+        from core import speech_text
+        self.assertEqual(speech_text("고큦트"), "고큦트")
+
+    def test_toki_name_ocr_alias(self):
+        self.assertEqual(canonical_speaker("토기"), "토키")
+        self.assertEqual(canonical_speaker("토기 소속명"), "토키")
+        self.assertTrue(known_speaker("토기"))
+        self.assertEqual(voice_for("토기"), voice_for("토키"))
+        from core import speech_text
+        self.assertEqual(speech_text("토기를 만들었어."), "토기를 만들었어.")
+
+    def test_himari_name_ocr_alias(self):
+        self.assertEqual(canonical_speaker("하마리"), "히마리")
+        self.assertEqual(canonical_speaker("하마리 세미나"), "히마리")
+        self.assertTrue(known_speaker("하마리"))
+        self.assertEqual(voice_for("하마리"), voice_for("히마리"))
+        from core import speech_text
+        self.assertEqual(speech_text("하마리"), "하마리")
 
     def test_ibuki_name_ocr_alias(self):
         self.assertEqual(canonical_speaker("이부기"), "이부키")
@@ -256,13 +309,14 @@ class SpeakerTests(unittest.TestCase):
             rule = voice_for(name)
             self.assertEqual(rule.voice_id,
                              "tc_676cda78bde49be9d17f38e0" if name == "사오리"
+                             else "tc_6aab6f4f07622ec83b7ec21a" if name == "아야메"
                              else "tc_620c51951c4454a25c855aab")
-            self.assertEqual(rule.pitch, -1)
-            self.assertEqual(rule.tempo(), 1.0)
+            self.assertEqual(rule.pitch, 0 if name == "네루" else -1)
+            self.assertEqual(rule.tempo(), 1.1 if name == "아야메" else 1.0)
             req = SpeechRequest(0, "테스트 대사", "dummy", speaker=name)
             output = tts_payload(req, rule.voice_id)["output"]
-            self.assertEqual(output["audio_pitch"], -1)
-            self.assertEqual(output["audio_tempo"], 1.0)
+            self.assertEqual(output["audio_pitch"], 0 if name == "네루" else -1)
+            self.assertEqual(output["audio_tempo"], 1.1 if name == "아야메" else 1.0)
 
     def test_name_crop_tracks_detected_separator_and_stays_out_of_body(self):
         frame = Image.new("RGB", (1463, 823))

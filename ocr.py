@@ -149,6 +149,46 @@ class WindowsOCR:
             return ""
         return compact[0]
 
+    async def recognize_context_speaker(self, image):
+        """Add neutral visual context for short labels Windows OCR ignores.
+        Only accept matching registered names read inside the original crop
+        under two different guide labels. Guide pixels are never returned."""
+        from PIL import ImageDraw, ImageFont
+        from pathlib import Path
+        import os
+        from speaker_voices import known_speaker
+        bounds = text_mask(image).getbbox()
+        if bounds is None:
+            return ""
+        width, height = bounds[2] - bounds[0], bounds[3] - bounds[1]
+        if height < 12 or not .45 <= width / height <= 3.2:
+            return ""
+        try:
+            font = ImageFont.truetype(
+                str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "malgunbd.ttf"),
+                height)
+        except OSError:
+            return ""
+        prepared, matches = prepare_text(image), []
+        for guide in ("이름", "화자"):
+            bbox = font.getbbox(guide)
+            label = Image.new("L", (bbox[2] - bbox[0] + 32, prepared.height), 255)
+            ImageDraw.Draw(label).text((16 - bbox[0], 16 - bbox[1]), guide, font=font, fill=0)
+            boundary = label.width + 16
+            combined = Image.new("L", (boundary + prepared.width, prepared.height), 255)
+            combined.paste(label, (0, 0))
+            combined.paste(prepared, (boundary, 0))
+            reading = await self._read(combined, False)
+            words = reading.text.split()
+            if len(words) != len(reading.boxes):
+                return ""
+            name = "".join(word for word, (x, y, w, h) in zip(words, reading.boxes)
+                           if x >= boundary and x + w <= combined.width)
+            if not known_speaker(name):
+                return ""
+            matches.append(name)
+        return matches[0] if matches[0] == matches[1] else ""
+
     async def recognize_dialogue(self, image: Image.Image) -> OCRReading:
         # Reuse a verified result for identical pixels. Unverified readings
         # still retry, and reset_page() invalidates this cache.

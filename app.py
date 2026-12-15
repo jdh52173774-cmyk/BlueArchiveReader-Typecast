@@ -22,7 +22,7 @@ from ocr_setup import install_ocr, probe_ocr
 from capture import send_game_space
 from error_log import LOG_PATH, install_hooks, record_error
 
-VERSION = "1.3.0-typecast"
+VERSION = "1.4.0-typecast"
 API_CONSOLE_URL = "https://studio.typecast.ai/developers/api/api-key"
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "BlueArchiveReader"
 
@@ -106,7 +106,11 @@ class ReaderApp:
         ttk.Label(body, textvariable=self.voice_label).pack(anchor="w", pady=(3, 15))
         key_header = ttk.Frame(body)
         key_header.pack(fill="x")
-        ttk.Label(key_header, text="타입캐스트 API 키").pack(side="left")
+        ttk.Label(
+            key_header,
+            text="타입 캐스트 api  / 전화번호 필요함 / 15000자까지 무료 / 다 쓰면 아디 또 만들수있음",
+            wraplength=380, justify="left",
+        ).pack(side="left")
         self.api_link_button = ttk.Button(
             key_header, text="API 키 발급 페이지 ↗", command=self.open_api_console)
         self.api_link_button.pack(side="right")
@@ -434,16 +438,16 @@ def self_test(report):
                                      for name in ("아로나", "유우카", "아스나", "총학생회장")},
                        windows_ocr=True, paddle_bundled=False,
                        volume_control=True, copyable_dialogue=True,
-                       bracket_attenuation_db=-20,
+                       bracket_attenuation_db=-10,
                        name_retry_seconds=.3, name_fallback_seconds=2,
                        error_log=str(LOG_PATH),
                        name_alias_checks={name: canonical_speaker(name)
-                                          for name in ("사기", "하나", "제리노", "지아키", "이부기", "노아 세미나")},
+                                          for name in ("사기", "하나", "제리노", "지아키", "이부기", "노아 세미나",
+                                                       "하마리", "토기", "고큦트")},
                        voice_tuning={name: {"voice_id": voice_for(name).voice_id,
                                             "pitch": voice_for(name).pitch,
                                             "tempo": voice_for(name).tempo()}
-                                     for name in ("노아", "아코", "모에", "사키", "카스미", "미유",
-                                                  "사오리", "아츠코", "오웰", "데칼코마니", "아리우스", "게헨나")},
+                                     for name in VOICE_RULES},
                       audio_import=pygame.version.ver)
     except Exception as exc:
         result["error"] = str(exc)

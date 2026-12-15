@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import zipfile
 
 
@@ -23,7 +24,16 @@ def main():
     subprocess.run([str(exe), "--self-test-report", str(report)], check=True, timeout=90)
     data = json.loads(report.read_text(encoding="utf-8"))
     assert data["ok"] and data["version"] == args.version + "-typecast"
-    assert data["mapped_names"] == 216 and not data["network_called"]
+    assert data["mapped_names"] == 225 and not data["network_called"]
+    sys.path.insert(0, str(root))
+    from character_voices import CHARACTER_VOICES
+    assert data["voice_tuning"] == {
+        name: {"voice_id": ident, "tempo": tempo, "pitch": pitch}
+        for name, (ident, tempo, pitch) in CHARACTER_VOICES.items()}
+    assert data["default_voice_id"] == "tc_676cda78bde49be9d17f38e0"
+    assert data["bracket_attenuation_db"] == -10
+    for misread, name in (("하마리", "히마리"), ("토기", "토키"), ("고큦트", "골공트")):
+        assert data["name_alias_checks"][misread] == name
     assert data["name_alias_checks"]["이부기"] == "이부키"
     assert data["name_alias_checks"]["제리노"] == "체리노"
     assert data["voice_tuning"]["아코"]["voice_id"] == "tc_6aab6f4f07622ec83b7ec21a"

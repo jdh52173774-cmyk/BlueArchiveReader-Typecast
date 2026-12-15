@@ -23,6 +23,11 @@ def speech_text(value: str) -> str:
     """Omit bracket glyphs, not their contents; keep punctuation for prosody."""
     text = normalize_dialogue(value.translate(str.maketrans(
         {symbol: " " for symbol in BRACKET_SYMBOLS})))
+    # User request: never pronounce hyphen/dash glyphs, wherever OCR puts them.
+    had_dash = bool(re.search(r"[-‐‑‒–—―−﹘﹣－]", text))
+    text = normalize_dialogue(re.sub(r"[-‐‑‒–—―−﹘﹣－]+", " ", text))
+    if not text and had_dash:
+        return "..."  # Silent local pause, not an empty/invalid TTS request.
     return re.sub(r"\s+([,.;:!?，。！？…])", r"\1", text)
 
 

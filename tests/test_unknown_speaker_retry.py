@@ -18,7 +18,7 @@ class UnknownSpeakerRetryTests(unittest.TestCase):
 
         async def name_read(crop, enhance=True):
             calls.append(enhance)
-            return "히마리" if recover and len(calls) >= 5 else "하마리"
+            return "히마리" if recover and len(calls) >= 5 else "미등록이름"
 
         engine.recognize = name_read
         tracker = Mock()
@@ -58,7 +58,7 @@ class UnknownSpeakerRetryTests(unittest.TestCase):
             if fallback:
                 from speaker_voices import voice_for, DEFAULT_VOICE_ID
                 self.assertEqual(len(stable), 1)
-                self.assertEqual(stable[0][2], "하마리")
+                self.assertEqual(stable[0][2], "미등록이름")
                 self.assertEqual(voice_for(stable[0][2]).voice_id, DEFAULT_VOICE_ID)
             elif recover:
                 self.assertEqual(len(stable), 1)

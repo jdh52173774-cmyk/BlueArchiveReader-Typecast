@@ -57,7 +57,7 @@ class StrokeConsensusTests(unittest.TestCase):
 
     def test_unknown_name_tries_stroke_preserving_pass_before_default(self):
         engine = self.engine([])
-        engine.recognize = AsyncMock(side_effect=["하마리", "하마리", "히마리"])
+        engine.recognize = AsyncMock(side_effect=["미등록이름", "미등록이름", "히마리"])
         name = asyncio.run(recognize_speaker(engine, Image.new("RGB", (200, 60))))
         self.assertEqual(name, "히마리")
         self.assertEqual(engine.recognize.await_count, 3)

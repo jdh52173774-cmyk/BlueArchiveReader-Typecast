@@ -21,11 +21,11 @@ class BracketSpeechTests(unittest.TestCase):
     def test_leading_brackets_reduce_volume_without_removing_contents(self):
         for opening, closing in (("(", ")"), ("（", "）"), ("[", "]"), ("「", "」")):
             req = self.request(f"  {opening}그, 그러니까 나한테 물어봐도……!{closing}")
-            self.assertEqual(req.playback_gain, .1)
+            self.assertAlmostEqual(req.playback_gain, 10 ** (-10 / 20))
             self.assertEqual(req.text, "그, 그러니까 나한테 물어봐도……!")
 
     def test_next_unbracketed_line_returns_to_normal_gain(self):
-        self.assertEqual(self.request("(속마음)").playback_gain, .1)
+        self.assertAlmostEqual(self.request("(속마음)").playback_gain, 10 ** (-10 / 20))
         self.assertEqual(self.request("보통 대사 (설명)").playback_gain, 1.0)
 
     def test_trailing_exclamation_is_not_a_standalone_api_segment(self):
@@ -52,7 +52,8 @@ class BracketSpeechTests(unittest.TestCase):
             try:
                 service.set_volume(.8)
                 with patch.object(service, "_audio", return_value=b"RIFF"):
-                    for text, expected in (("(속마음)", .08), ("보통 대사", .8)):
+                    for text, expected in (("(속마음)", .8 * 10 ** (-10 / 20)),
+                                           ("보통 대사", .8)):
                         generation = service.say(text, key="dummy")
                         while True:
                             kind, value = events.get(timeout=3)

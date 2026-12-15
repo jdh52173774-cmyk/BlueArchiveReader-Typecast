@@ -35,6 +35,9 @@ async def recognize_speaker(engine, crop):
         short = await engine.recognize_short_speaker(crop)
         if known_speaker(short):
             return short
+        contextual = await engine.recognize_context_speaker(crop)
+        if known_speaker(contextual):
+            return contextual
     return enhanced or raw
 
 

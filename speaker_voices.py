@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import re
 from character_voices import CHARACTER_VOICES
 
-DEFAULT_VOICE_ID = "tc_663343c5b1f85ebd9f4896b9"
+DEFAULT_VOICE_ID = "tc_676cda78bde49be9d17f38e0"
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,9 @@ ALIASES = {
     "사기": "사키",  # Speaker labels only; never rewrite dialogue.
     "제리노": "체리노",  # User-confirmed name OCR confusion.
     "이부기": "이부키",  # User-confirmed name OCR confusion.
+    "하마리": "히마리",  # Speaker labels only.
+    "토기": "토키",  # Speaker labels only.
+    "고큦트": "골공트",  # Speaker labels only.
     "게혠나": "게헨나",
     "게헌!나": "게헨나",
 }
@@ -70,7 +73,7 @@ for _name in VOICE_RULES:
         if _misread not in VOICE_RULES:
             ALIASES.setdefault(_misread, _name)
 
-DEFAULT_RULE = VoiceRule(DEFAULT_VOICE_ID, "기본 목소리")
+DEFAULT_RULE = VoiceRule(DEFAULT_VOICE_ID, "기본 · 고급스러운 목소리")
 
 # Raw OCR sometimes joins the blue affiliation label to the white name.
 # Remove only a complete known affiliation, never arbitrary text after a name.

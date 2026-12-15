@@ -179,9 +179,9 @@ class SpeechService:
                 break
 
     def say(self, text, *, key, emotion=True, previous_text="", speaker=""):
-        # -20 dB is a 0.1 amplitude multiplier. Apply locally per utterance,
+        # -10 dB is about a 0.316 amplitude multiplier. Apply locally per utterance,
         # without changing API parameters, cached audio, or the volume slider.
-        playback_gain = .1 if text.lstrip().startswith(
+        playback_gain = 10 ** (-10 / 20) if text.lstrip().startswith(
             tuple("(<[{〈《【〔「『（［｛＜")) else 1.0
         text = speech_text(text)
         key = key.strip()
