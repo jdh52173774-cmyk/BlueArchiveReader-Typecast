@@ -24,7 +24,13 @@ def main():
     subprocess.run([str(exe), "--self-test-report", str(report)], check=True, timeout=90)
     data = json.loads(report.read_text(encoding="utf-8"))
     assert data["ok"] and data["version"] == args.version + "-typecast"
-    assert data["mapped_names"] == 225 and not data["network_called"]
+    assert data["mapped_names"] == 226 and not data["network_called"]
+    assert data["name_retry_seconds"] == .2
+    assert data["name_fallback_seconds"] == .8
+    assert data["voice_tuning"]["키쿄"] == {
+        "voice_id": "tc_676cda78bde49be9d17f38e0", "pitch": 1, "tempo": 1.0}
+    assert data["voice_tuning"]["주인"] == {
+        "voice_id": "tc_67e38d8c771b5511659c4534", "pitch": 0, "tempo": 1.15}
     sys.path.insert(0, str(root))
     from character_voices import CHARACTER_VOICES
     assert data["voice_tuning"] == {

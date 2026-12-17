@@ -6,10 +6,10 @@ from typecast_speech import SpeechRequest, tts_payload
 
 
 class IndividualVoiceTests(unittest.TestCase):
-    def test_all_225_have_explicit_independent_settings(self):
-        self.assertEqual(len(CHARACTER_VOICES), 225)
+    def test_all_226_have_explicit_independent_settings(self):
+        self.assertEqual(len(CHARACTER_VOICES), 226)
         rules = build_voice_rules(CHARACTER_VOICES)
-        self.assertEqual(len({id(rule) for rule in rules.values()}), 225)
+        self.assertEqual(len({id(rule) for rule in rules.values()}), 226)
         for name, (voice_id, tempo, pitch) in CHARACTER_VOICES.items():
             self.assertEqual(rules[name].label, name)
             self.assertEqual(rules[name].voice_id, voice_id)
@@ -138,6 +138,23 @@ class IndividualVoiceTests(unittest.TestCase):
                              rule.voice_id)["output"]
         self.assertEqual(output["audio_tempo"], .95)
         self.assertEqual(voice_for("모에").tempo(), 1.045455)
+
+    def test_owner_independent_low_male_voice(self):
+        rule = voice_for("주인")
+        self.assertEqual(rule.voice_id, "tc_67e38d8c771b5511659c4534")
+        self.assertEqual(rule.pitch, 0)
+        self.assertEqual(rule.tempo(), 1.15)
+
+    def test_kikyou_independent_elegant_voice_tuning(self):
+        rule = voice_for("키쿄")
+        self.assertEqual(rule.voice_id, "tc_676cda78bde49be9d17f38e0")
+        self.assertEqual(rule.pitch, 1)
+        self.assertEqual(rule.tempo(), 1.0)
+        output = tts_payload(SpeechRequest(0, "테스트", "dummy", speaker="키쿄"),
+                             rule.voice_id)["output"]
+        self.assertEqual(output["audio_pitch"], 1)
+        self.assertEqual(output["audio_tempo"], 1.0)
+        self.assertEqual(voice_for("카스미").pitch, -1)
 
     def test_fisherman_independent_low_male_tuning(self):
         rule = voice_for("어부")

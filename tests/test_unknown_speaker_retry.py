@@ -48,7 +48,7 @@ class UnknownSpeakerRetryTests(unittest.TestCase):
                             break
                     if kind == "ocr":
                         frames += 1
-                        if not recover and not fallback and frames >= 5:
+                        if not recover and not fallback and frames >= 3:
                             break
             finally:
                 worker.stop()
@@ -81,5 +81,5 @@ class UnknownSpeakerRetryTests(unittest.TestCase):
 
     def test_requested_retry_timings(self):
         from worker import NAME_RETRY_INTERVAL, NAME_RETRY_TIMEOUT
-        self.assertEqual(NAME_RETRY_INTERVAL, .3)
-        self.assertEqual(NAME_RETRY_TIMEOUT, 2.0)
+        self.assertEqual(NAME_RETRY_INTERVAL, .2)
+        self.assertEqual(NAME_RETRY_TIMEOUT, .8)

@@ -17,12 +17,12 @@ from tkinter import messagebox, ttk
 
 from core import normalize_dialogue
 from typecast_speech import SpeechService, MODEL
-from worker import OCRWorker
+from worker import OCRWorker, NAME_RETRY_INTERVAL, NAME_RETRY_TIMEOUT
 from ocr_setup import install_ocr, probe_ocr
 from capture import send_game_space
 from error_log import LOG_PATH, install_hooks, record_error
 
-VERSION = "1.4.0-typecast"
+VERSION = "1.4.1-typecast"
 API_CONSOLE_URL = "https://studio.typecast.ai/developers/api/api-key"
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "BlueArchiveReader"
 
@@ -439,7 +439,7 @@ def self_test(report):
                        windows_ocr=True, paddle_bundled=False,
                        volume_control=True, copyable_dialogue=True,
                        bracket_attenuation_db=-10,
-                       name_retry_seconds=.3, name_fallback_seconds=2,
+                       name_retry_seconds=NAME_RETRY_INTERVAL, name_fallback_seconds=NAME_RETRY_TIMEOUT,
                        error_log=str(LOG_PATH),
                        name_alias_checks={name: canonical_speaker(name)
                                           for name in ("사기", "하나", "제리노", "지아키", "이부기", "노아 세미나",

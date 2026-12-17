@@ -16,8 +16,8 @@ from vision import detect_dialogue_region, detect_speaker_region, is_ellipsis_ma
 from speaker_voices import PageSpeaker, canonical_speaker, known_speaker
 from error_log import record_error
 
-NAME_RETRY_INTERVAL = .3
-NAME_RETRY_TIMEOUT = 2.0
+NAME_RETRY_INTERVAL = .2
+NAME_RETRY_TIMEOUT = .8
 
 
 async def recognize_speaker(engine, crop):
@@ -199,7 +199,7 @@ class OCRWorker:
                         name_retry_since = now
                     if now - name_retry_since < NAME_RETRY_TIMEOUT:
                         tracker.candidate, tracker.samples = None, 0
-                        status(f"이름 재인식 중 · {speaker or '이름 미인식'} · 0.3초 간격, 2초 후 기본 음성")
+                        status(f"이름 재인식 중 · {speaker or '이름 미인식'} · 0.2초 간격, 0.8초 후 기본 음성")
                         self.stop_event.wait(NAME_RETRY_INTERVAL)
                         continue
                     # Keep the unknown label (or empty name): voice_for() maps

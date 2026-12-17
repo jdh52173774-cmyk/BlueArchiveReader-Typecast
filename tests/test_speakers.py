@@ -24,11 +24,11 @@ class SpeakerTests(unittest.TestCase):
             self.assertRegex(voice_id, r"^tc_[a-f0-9]{24}$")
             for name in names.split():
                 expected[name] = (voice_id, slower_by)
-        self.assertEqual(set(expected) | {"오웰", "아리우스", "지하생활자", "백화요란", "음양부원", "망량즈", "방위차장", "카이저", "시민", "골공트", "어부"}, set(VOICE_RULES))
+        self.assertEqual(set(expected) | {"오웰", "아리우스", "지하생활자", "백화요란", "음양부원", "망량즈", "방위차장", "카이저", "시민", "골공트", "어부", "주인"}, set(VOICE_RULES))
         for name, (voice_id, slower_by) in expected.items():
             with self.subTest(name=name):
                 self.assertEqual(voice_for(name).voice_id,
-                                 "tc_676cda78bde49be9d17f38e0" if name in ("사오리", "리오", "프라나")
+                                 "tc_676cda78bde49be9d17f38e0" if name in ("사오리", "리오", "프라나", "키쿄")
                                  else "tc_602bd483b1837361b08c1ab6" if name == "쿠즈노하"
                                  else "tc_66e266f9c568136dce8164e5" if name == "아오이"
                                  else "tc_6aab6f4f07622ec83b7ec21a" if name == "아야메" else voice_id)
@@ -122,7 +122,7 @@ class SpeakerTests(unittest.TestCase):
     def test_updated_rough_adult_voice(self):
         for name in GROUPS[9][3].split():
             self.assertEqual(voice_for(name).voice_id,
-                             "tc_676cda78bde49be9d17f38e0" if name == "사오리"
+                             "tc_676cda78bde49be9d17f38e0" if name in ("사오리", "키쿄")
                              else "tc_6aab6f4f07622ec83b7ec21a" if name == "아야메"
                              else "tc_620c51951c4454a25c855aab")
 
@@ -160,6 +160,8 @@ class SpeakerTests(unittest.TestCase):
                 expected = 3
             if name == "네루":
                 expected = 0
+            if name == "키쿄":
+                expected = 1
             if name == "아카네":
                 expected = 2
             if name == "골공트":
@@ -308,14 +310,14 @@ class SpeakerTests(unittest.TestCase):
         for name in GROUPS[9][3].split():
             rule = voice_for(name)
             self.assertEqual(rule.voice_id,
-                             "tc_676cda78bde49be9d17f38e0" if name == "사오리"
+                             "tc_676cda78bde49be9d17f38e0" if name in ("사오리", "키쿄")
                              else "tc_6aab6f4f07622ec83b7ec21a" if name == "아야메"
                              else "tc_620c51951c4454a25c855aab")
-            self.assertEqual(rule.pitch, 0 if name == "네루" else -1)
+            self.assertEqual(rule.pitch, 0 if name == "네루" else 1 if name == "키쿄" else -1)
             self.assertEqual(rule.tempo(), 1.1 if name == "아야메" else 1.0)
             req = SpeechRequest(0, "테스트 대사", "dummy", speaker=name)
             output = tts_payload(req, rule.voice_id)["output"]
-            self.assertEqual(output["audio_pitch"], 0 if name == "네루" else -1)
+            self.assertEqual(output["audio_pitch"], 0 if name == "네루" else 1 if name == "키쿄" else -1)
             self.assertEqual(output["audio_tempo"], 1.1 if name == "아야메" else 1.0)
 
     def test_name_crop_tracks_detected_separator_and_stays_out_of_body(self):
